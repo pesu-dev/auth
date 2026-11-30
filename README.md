@@ -159,9 +159,9 @@ Responses to `/authenticate` and `/health` also include:
 
 - `Cache-Control: no-store`
 
-Every response also includes an `X-Request-ID` header. Quote it when you report a problem: every log line written for
-your request carries the same ID. To trace a request with an ID of your own, send it in `X-Request-ID`. It is returned
-as sent if it has at most 128 letters, digits, `.`, `_` or `-`, and replaced with a new ID otherwise.
+Every response also includes an `X-Request-ID` header. Quote it when reporting a problem so we can find your request in
+the application logs. To supply your own ID, send `X-Request-ID` with 1–128 ASCII letters, digits, or the characters
+`.`, `_`, and `-`. If the header is missing or invalid, the app generates an ID.
 
 ### `/authenticate`
 

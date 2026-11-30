@@ -4,8 +4,11 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 from app.request_id import (
+    RENDER_REQUEST_ID_HEADER,
     REQUEST_ID_HEADER,
     RequestIdFilter,
     request_id_middleware,
@@ -92,3 +95,40 @@ async def test_request_id_middleware_isolates_concurrent_requests():
     assert await asyncio.gather(run_one("req-id-1"), run_one("req-id-2")) == ["req-id-1", "req-id-2"]
     assert seen == {"req-id-1": ["req-id-1", "req-id-1"], "req-id-2": ["req-id-2", "req-id-2"]}
     assert request_id_var.get() is None
+
+
+def test_resolve_request_id_prefers_valid_render_id_over_client_id():
+    """Valid Rndr-Id takes precedence over a valid X-Request-ID."""
+    assert resolve_request_id("client-id-123", render_id="render-id-456") == "render-id-456"
+
+
+def test_resolve_request_id_falls_back_to_client_id_when_render_id_invalid_or_absent():
+    """Missing or invalid Rndr-Id falls back to a valid X-Request-ID."""
+    assert resolve_request_id("client-id-123", render_id=None) == "client-id-123"
+    assert resolve_request_id("client-id-123", render_id="bad render id\n") == "client-id-123"
+    assert resolve_request_id("client-id-123", render_id="x" * 129) == "client-id-123"
+
+
+def test_resolve_request_id_generates_uuid_when_both_headers_missing_or_invalid():
+    """Missing or invalid Rndr-Id and X-Request-ID fall back to a UUIDv4 hex string."""
+    generated = resolve_request_id("bad\nid", render_id="also bad")
+    assert len(generated) == 32
+    int(generated, 16)
+
+
+def test_request_id_middleware_prefers_render_id_header():
+    """Middleware echoes valid Rndr-Id in X-Request-ID even when X-Request-ID is present."""
+    mini_app = FastAPI()
+    mini_app.middleware("http")(request_id_middleware)
+
+    @mini_app.get("/ping")
+    async def ping():
+        return {"ok": True}
+
+    with TestClient(mini_app) as test_client:
+        response = test_client.get(
+            "/ping",
+            headers={RENDER_REQUEST_ID_HEADER: "rndr-proxy-99", REQUEST_ID_HEADER: "caller-11"},
+        )
+    assert response.status_code == 200
+    assert response.headers[REQUEST_ID_HEADER] == "rndr-proxy-99"

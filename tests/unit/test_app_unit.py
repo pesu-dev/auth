@@ -1,5 +1,4 @@
-import logging
-from unittest.mock import ANY, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -105,9 +104,9 @@ def test_lifespan_makes_no_upstream_calls(mock_post, mock_get, monkeypatch):
 
 
 @patch("app.app.argparse.ArgumentParser.parse_args")
-@patch("app.app.logging.basicConfig")
+@patch("app.app.logging.config.dictConfig")
 @patch("app.app.uvicorn.run")
-def test_main_function_default_args(mock_run, mock_logging, mock_parse_args):
+def test_main_function_default_args(mock_run, mock_dict_config, mock_parse_args):
     mock_args = MagicMock()
     mock_args.host = "0.0.0.0"
     mock_args.port = 5000
@@ -116,22 +115,26 @@ def test_main_function_default_args(mock_run, mock_logging, mock_parse_args):
 
     main()
 
-    mock_logging.assert_called_once_with(
-        level=logging.INFO,
-        format="%(request_id)s - %(asctime)s - %(levelname)s - %(filename)s:%(funcName)s:%(lineno)d - %(message)s",
-        handlers=ANY,
+    mock_dict_config.assert_called_once()
+    applied_config = mock_dict_config.call_args.args[0]
+    assert applied_config["root"]["level"] == "INFO"
+    assert "request_id" in applied_config["filters"]
+    assert applied_config["formatters"]["app"]["format"] == (
+        "%(request_id)s - %(asctime)s - %(levelname)s - %(filename)s:%(funcName)s:%(lineno)d - %(message)s"
     )
-    (handler,) = mock_logging.call_args.kwargs["handlers"]
-    record = logging.makeLogRecord({})
-    assert handler.filter(record)
-    assert record.request_id == "-"
-    mock_run.assert_called_once_with("app.app:app", host="0.0.0.0", port=5000, reload=False)
+    mock_run.assert_called_once_with(
+        "app.app:app",
+        host="0.0.0.0",
+        port=5000,
+        reload=False,
+        log_config=applied_config,
+    )
 
 
 @patch("app.app.argparse.ArgumentParser.parse_args")
-@patch("app.app.logging.basicConfig")
+@patch("app.app.logging.config.dictConfig")
 @patch("app.app.uvicorn.run")
-def test_main_function_debug_mode(mock_run, mock_logging, mock_parse_args):
+def test_main_function_debug_mode(mock_run, mock_dict_config, mock_parse_args):
     mock_args = MagicMock()
     mock_args.host = "127.0.0.1"
     mock_args.port = 8000
@@ -140,16 +143,20 @@ def test_main_function_debug_mode(mock_run, mock_logging, mock_parse_args):
 
     main()
 
-    mock_logging.assert_called_once_with(
-        level=logging.DEBUG,
-        format="%(request_id)s - %(asctime)s - %(levelname)s - %(filename)s:%(funcName)s:%(lineno)d - %(message)s",
-        handlers=ANY,
+    mock_dict_config.assert_called_once()
+    applied_config = mock_dict_config.call_args.args[0]
+    assert applied_config["root"]["level"] == "DEBUG"
+    assert "request_id" in applied_config["filters"]
+    assert applied_config["formatters"]["app"]["format"] == (
+        "%(request_id)s - %(asctime)s - %(levelname)s - %(filename)s:%(funcName)s:%(lineno)d - %(message)s"
     )
-    (handler,) = mock_logging.call_args.kwargs["handlers"]
-    record = logging.makeLogRecord({})
-    assert handler.filter(record)
-    assert record.request_id == "-"
-    mock_run.assert_called_once_with("app.app:app", host="127.0.0.1", port=8000, reload=True)
+    mock_run.assert_called_once_with(
+        "app.app:app",
+        host="127.0.0.1",
+        port=8000,
+        reload=True,
+        log_config=applied_config,
+    )
 
 
 def test_parser_default_port(monkeypatch):

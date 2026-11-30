@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import datetime
 import logging
+import logging.config
 import os
 from contextlib import asynccontextmanager
 from importlib.metadata import version
@@ -29,7 +31,14 @@ from pydantic import ValidationError
 from starlette.exceptions import HTTPException
 from starlette.routing import Match
 
-from app.docs import authenticate_docs, health_docs, metrics_docs, readme_docs
+from app.docs import (
+    REQUEST_ID_PARAMETER,
+    REQUEST_ID_RESPONSE_HEADER,
+    authenticate_docs,
+    health_docs,
+    metrics_docs,
+    readme_docs,
+)
 from app.exceptions.base import PESUAcademyError
 from app.exceptions.request import MethodNotAllowedError, RequestBodyParseError, RouteNotFoundError
 from app.metrics.auth import require_metrics_token
@@ -46,7 +55,7 @@ from app.metrics.prometheus import PROMETHEUS_CONTENT_TYPE, MetricsFormat, rende
 from app.models import HealthModel, MetricsModel, RequestModel, ResponseModel
 from app.models.health import Environment
 from app.pesu import PESUAcademy
-from app.request_id import REQUEST_ID_HEADER, RequestIdFilter, request_id_middleware, request_id_var
+from app.request_id import REQUEST_ID_HEADER, request_id_middleware, request_id_var
 
 IST = ZoneInfo("Asia/Kolkata")
 # Validation failures are labelled by field, so the label set has to be closed against a caller who
@@ -160,6 +169,13 @@ def _openapi_without_phantom_validation_errors() -> dict[str, Any]:
             content = response.get("content", {}).get("application/json", {})
             if content.get("schema", {}).get("$ref") == phantom:
                 del operation["responses"]["422"]
+
+            parameters = operation.setdefault("parameters", [])
+            parameters.append(dict(REQUEST_ID_PARAMETER))
+
+            for documented_response in operation.get("responses", {}).values():
+                headers = documented_response.setdefault("headers", {})
+                headers.setdefault(REQUEST_ID_HEADER, dict(REQUEST_ID_RESPONSE_HEADER))
     # Nothing references them once the phantom responses are gone
     for name in ("HTTPValidationError", "ValidationError"):
         schema.get("components", {}).get("schemas", {}).pop(name, None)
@@ -529,18 +545,24 @@ def main() -> None:
     parser = _build_arg_parser()
     args = parser.parse_args()
 
-    # Set up logging configuration
     logging_level = logging.DEBUG if args.debug else logging.INFO
-    handler = logging.StreamHandler()
-    handler.addFilter(RequestIdFilter())
-    logging.basicConfig(
-        level=logging_level,
-        format="%(request_id)s - %(asctime)s - %(levelname)s - %(filename)s:%(funcName)s:%(lineno)d - %(message)s",
-        handlers=[handler],
-    )
+    log_config = copy.deepcopy(uvicorn.config.LOGGING_CONFIG)
+    log_config.setdefault("filters", {})["request_id"] = {"()": "app.request_id.RequestIdFilter"}
+    log_config["formatters"]["app"] = {
+        "format": "%(request_id)s - %(asctime)s - %(levelname)s - %(filename)s:%(funcName)s:%(lineno)d - %(message)s",
+    }
+    log_config["handlers"]["app"] = {
+        "class": "logging.StreamHandler",
+        "formatter": "app",
+        "filters": ["request_id"],
+    }
+    log_config["root"] = {
+        "level": logging.getLevelName(logging_level),
+        "handlers": ["app"],
+    }
+    logging.config.dictConfig(log_config)
 
-    # Run the app
-    uvicorn.run("app.app:app", host=args.host, port=args.port, reload=args.debug)
+    uvicorn.run("app.app:app", host=args.host, port=args.port, reload=args.debug, log_config=log_config)
 
 
 if __name__ == "__main__":  # pragma: no cover

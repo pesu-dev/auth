@@ -1,6 +1,12 @@
 import asyncio
 import logging
 import os
+import socket
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
 
 import pytest
 from fastapi import APIRouter
@@ -729,3 +735,86 @@ def test_integration_concurrent_requests_isolate_ids_and_logs(caplog):
         assert logs_b == ["Health check requested."]
     finally:
         caplog.handler.removeFilter(req_filter)
+
+
+def test_integration_openapi_documents_request_id_headers(client):
+    """Every documented operation and response declares X-Request-ID while keeping existing headers."""
+    schema = client.get("/openapi.json").json()
+    paths = schema["paths"]
+
+    expected_operations = [
+        ("/authenticate", "post"),
+        ("/health", "get"),
+        ("/metrics", "get"),
+        ("/readme", "get"),
+    ]
+    total_responses = 0
+
+    for path, method in expected_operations:
+        operation = paths[path][method]
+        header_params = [
+            p for p in operation.get("parameters", []) if p.get("in") == "header" and p.get("name") == REQUEST_ID_HEADER
+        ]
+        assert len(header_params) == 1
+        assert header_params[0]["required"] is False
+        assert "replaced" in header_params[0]["description"] or "generates" in header_params[0]["description"]
+
+        for documented_response in operation["responses"].values():
+            total_responses += 1
+            assert REQUEST_ID_HEADER in documented_response.get("headers", {})
+
+    assert total_responses == 14
+    assert "Location" in paths["/readme"]["get"]["responses"]["308"]["headers"]
+    assert any(p.get("name") == "fmt" and p.get("in") == "query" for p in paths["/metrics"]["get"]["parameters"])
+
+
+def test_integration_debug_reload_worker_emits_formatted_application_logs():
+    """--debug passes log_config to Uvicorn so reload workers log DEBUG and WARNING with request IDs."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "app.app", "--host", "127.0.0.1", "--port", str(port), "--debug"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    try:
+        health_id = "debug-worker-health-1"
+        deadline = time.monotonic() + 15.0
+        while time.monotonic() < deadline:
+            try:
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/health",
+                    headers={REQUEST_ID_HEADER: health_id},
+                )
+                with urllib.request.urlopen(req, timeout=1.0) as resp:
+                    assert resp.status == 200
+                    assert resp.headers[REQUEST_ID_HEADER] == health_id
+                    break
+            except Exception:
+                time.sleep(0.2)
+        else:
+            pytest.fail("Timed out waiting for --debug reload worker to start")
+
+        bad_req_id = "debug-worker-400-2"
+        bad_req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/authenticate",
+            data=b"{}",
+            headers={"Content-Type": "application/json", REQUEST_ID_HEADER: bad_req_id},
+            method="POST",
+        )
+        with pytest.raises(urllib.error.HTTPError) as exc_info:
+            urllib.request.urlopen(bad_req, timeout=2.0)
+        assert exc_info.value.code == 400
+        assert exc_info.value.headers[REQUEST_ID_HEADER] == bad_req_id
+    finally:
+        proc.terminate()
+        output, _ = proc.communicate(timeout=10)
+
+    assert "WARNING:root:" not in output
+    assert f"{health_id} - " in output
+    assert "Health check requested." in output
+    assert f"{bad_req_id} - " in output
+    assert "Request data could not be validated" in output
