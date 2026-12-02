@@ -1,11 +1,20 @@
+import asyncio
+import logging
 import os
+import socket
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
 
 import pytest
 from fastapi import APIRouter
 from fastapi.testclient import TestClient
 
 from app.app import app
-from app.exceptions.authentication import AuthenticationError
+from app.exceptions.authentication import AuthenticationError, UpstreamError
+from app.request_id import REQUEST_ID_HEADER, RequestIdFilter
 
 unhandled_router = APIRouter()
 
@@ -633,3 +642,179 @@ def test_integration_profile_is_false(client):
     data = response.json()
     assert response.status_code == 400
     assert "Fields can only be requested when profile is true" in data["message"]
+
+
+def test_integration_error_responses_include_request_id(client, monkeypatch):
+    """400, 401, and 502 error responses include X-Request-ID."""
+    resp_400 = client.post("/authenticate", json={})
+    assert resp_400.status_code == 400
+    assert resp_400.headers.get(REQUEST_ID_HEADER)
+
+    async def fake_401(*args, **kwargs):
+        raise AuthenticationError
+
+    monkeypatch.setattr("app.app.pesu_academy.authenticate", fake_401)
+    resp_401 = client.post(
+        "/authenticate",
+        json={"username": "dummy_user", "password": "wrong_password"},
+    )
+    assert resp_401.status_code == 401
+    assert resp_401.headers.get(REQUEST_ID_HEADER)
+
+    async def fake_502(*args, **kwargs):
+        raise UpstreamError
+
+    monkeypatch.setattr("app.app.pesu_academy.authenticate", fake_502)
+    resp_502 = client.post(
+        "/authenticate",
+        json={"username": "dummy_user", "password": "dummy_password"},
+    )
+    assert resp_502.status_code == 502
+    assert resp_502.headers.get(REQUEST_ID_HEADER)
+
+
+def test_integration_unhandled_error_keeps_the_request_id(client, caplog):
+    """A 500 answers with the request's ID, sent or generated, and logs the exception under the same one."""
+    req_filter = RequestIdFilter()
+    caplog.handler.addFilter(req_filter)
+
+    try:
+        sent = client.get("/raiseUnhandled", headers={REQUEST_ID_HEADER: "trace-500"})
+        generated = client.get("/raiseUnhandled")
+    finally:
+        caplog.handler.removeFilter(req_filter)
+
+    assert sent.headers[REQUEST_ID_HEADER] == "trace-500"
+    logged = [r.request_id for r in caplog.records if r.getMessage() == "Unhandled exception occurred."]
+    assert logged == ["trace-500", generated.headers[REQUEST_ID_HEADER]]
+
+
+def test_integration_log_lines_carry_the_request_id_and_a_dash_outside_requests(client, caplog):
+    """Lines logged while a request is handled carry its ID, and lines logged outside a request carry `-`."""
+    req_filter = RequestIdFilter()
+    caplog.handler.addFilter(req_filter)
+    caplog.set_level(logging.DEBUG)
+
+    try:
+        logging.getLogger("app").info("test outside log")
+        response = client.get("/health")
+    finally:
+        caplog.handler.removeFilter(req_filter)
+
+    assert response.status_code == 200
+    outside = [r.request_id for r in caplog.records if r.getMessage() == "test outside log"]
+    inside = [r.getMessage() for r in caplog.records if r.request_id == response.headers[REQUEST_ID_HEADER]]
+    assert outside == ["-"]
+    assert inside == ["Health check requested."]
+
+
+def test_integration_concurrent_requests_isolate_ids_and_logs(caplog):
+    """Concurrent requests get distinct request IDs and don't mix log IDs."""
+    req_filter = RequestIdFilter()
+    caplog.handler.addFilter(req_filter)
+    caplog.set_level(logging.DEBUG)
+
+    try:
+
+        async def run_both():
+            with TestClient(app, raise_server_exceptions=False) as c:
+                return await asyncio.gather(
+                    asyncio.to_thread(c.get, "/health"),
+                    asyncio.to_thread(c.get, "/health"),
+                )
+
+        resp_a, resp_b = asyncio.run(run_both())
+        id_a = resp_a.headers[REQUEST_ID_HEADER]
+        id_b = resp_b.headers[REQUEST_ID_HEADER]
+
+        assert id_a != id_b
+
+        logs_a = [r.getMessage() for r in caplog.records if getattr(r, "request_id", None) == id_a]
+        logs_b = [r.getMessage() for r in caplog.records if getattr(r, "request_id", None) == id_b]
+        assert logs_a == ["Health check requested."]
+        assert logs_b == ["Health check requested."]
+    finally:
+        caplog.handler.removeFilter(req_filter)
+
+
+def test_integration_openapi_documents_request_id_headers(client):
+    """Every documented operation and response declares X-Request-ID while keeping existing headers."""
+    schema = client.get("/openapi.json").json()
+    paths = schema["paths"]
+
+    expected_operations = [
+        ("/authenticate", "post"),
+        ("/health", "get"),
+        ("/metrics", "get"),
+        ("/readme", "get"),
+    ]
+    total_responses = 0
+
+    for path, method in expected_operations:
+        operation = paths[path][method]
+        header_params = [
+            p for p in operation.get("parameters", []) if p.get("in") == "header" and p.get("name") == REQUEST_ID_HEADER
+        ]
+        assert len(header_params) == 1
+        assert header_params[0]["required"] is False
+        assert "replaced" in header_params[0]["description"] or "generates" in header_params[0]["description"]
+
+        for documented_response in operation["responses"].values():
+            total_responses += 1
+            assert REQUEST_ID_HEADER in documented_response.get("headers", {})
+
+    assert total_responses == 14
+    assert "Location" in paths["/readme"]["get"]["responses"]["308"]["headers"]
+    assert any(p.get("name") == "fmt" and p.get("in") == "query" for p in paths["/metrics"]["get"]["parameters"])
+
+
+def test_integration_debug_reload_worker_emits_formatted_application_logs():
+    """--debug passes log_config to Uvicorn so reload workers log DEBUG and WARNING with request IDs."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "app.app", "--host", "127.0.0.1", "--port", str(port), "--debug"],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    try:
+        health_id = "debug-worker-health-1"
+        deadline = time.monotonic() + 15.0
+        while time.monotonic() < deadline:
+            try:
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/health",
+                    headers={REQUEST_ID_HEADER: health_id},
+                )
+                with urllib.request.urlopen(req, timeout=1.0) as resp:
+                    assert resp.status == 200
+                    assert resp.headers[REQUEST_ID_HEADER] == health_id
+                    break
+            except Exception:
+                time.sleep(0.2)
+        else:
+            pytest.fail("Timed out waiting for --debug reload worker to start")
+
+        bad_req_id = "debug-worker-400-2"
+        bad_req = urllib.request.Request(
+            f"http://127.0.0.1:{port}/authenticate",
+            data=b"{}",
+            headers={"Content-Type": "application/json", REQUEST_ID_HEADER: bad_req_id},
+            method="POST",
+        )
+        with pytest.raises(urllib.error.HTTPError) as exc_info:
+            urllib.request.urlopen(bad_req, timeout=2.0)
+        assert exc_info.value.code == 400
+        assert exc_info.value.headers[REQUEST_ID_HEADER] == bad_req_id
+    finally:
+        proc.terminate()
+        output, _ = proc.communicate(timeout=10)
+
+    assert "WARNING:root:" not in output
+    assert f"{health_id} - " in output
+    assert "Health check requested." in output
+    assert f"{bad_req_id} - " in output
+    assert "Request data could not be validated" in output

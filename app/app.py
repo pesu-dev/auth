@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import datetime
 import logging
+import logging.config
 import os
 from contextlib import asynccontextmanager
 from importlib.metadata import version
@@ -29,7 +31,14 @@ from pydantic import ValidationError
 from starlette.exceptions import HTTPException
 from starlette.routing import Match
 
-from app.docs import authenticate_docs, health_docs, metrics_docs, readme_docs
+from app.docs import (
+    REQUEST_ID_PARAMETER,
+    REQUEST_ID_RESPONSE_HEADER,
+    authenticate_docs,
+    health_docs,
+    metrics_docs,
+    readme_docs,
+)
 from app.exceptions.base import PESUAcademyError
 from app.exceptions.request import MethodNotAllowedError, RequestBodyParseError, RouteNotFoundError
 from app.metrics.auth import require_metrics_token
@@ -46,6 +55,7 @@ from app.metrics.prometheus import PROMETHEUS_CONTENT_TYPE, MetricsFormat, rende
 from app.models import HealthModel, MetricsModel, RequestModel, ResponseModel
 from app.models.health import Environment
 from app.pesu import PESUAcademy
+from app.request_id import REQUEST_ID_HEADER, request_id_middleware, request_id_var, resolve_request_id
 
 IST = ZoneInfo("Asia/Kolkata")
 # Validation failures are labelled by field, so the label set has to be closed against a caller who
@@ -159,6 +169,13 @@ def _openapi_without_phantom_validation_errors() -> dict[str, Any]:
             content = response.get("content", {}).get("application/json", {})
             if content.get("schema", {}).get("$ref") == phantom:
                 del operation["responses"]["422"]
+
+            parameters = operation.setdefault("parameters", [])
+            parameters.append(dict(REQUEST_ID_PARAMETER))
+
+            for documented_response in operation.get("responses", {}).values():
+                headers = documented_response.setdefault("headers", {})
+                headers.setdefault(REQUEST_ID_HEADER, dict(REQUEST_ID_RESPONSE_HEADER))
     # Nothing references them once the phantom responses are gone
     for name in ("HTTPValidationError", "ValidationError"):
         schema.get("components", {}).get("schemas", {}).pop(name, None)
@@ -215,6 +232,13 @@ async def security_headers_middleware(request: Request, call_next: RequestRespon
     for header, value in _security_headers(request).items():
         response.headers[header] = value
     return response
+
+
+# Registered last, so it runs first: the ID is bound before anything below it logs, and every handled response gets it
+@app.middleware("http")
+async def request_id_middleware_http(request: Request, call_next: RequestResponseEndpoint) -> Response:
+    """Give each request an ID, for its log lines and the X-Request-ID response header."""
+    return await request_id_middleware(request, call_next)
 
 
 @app.exception_handler(RequestValidationError)
@@ -315,7 +339,15 @@ async def http_error_handler(request: Request, exc: HTTPException) -> JSONRespon
 async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
     """Handler for unhandled exceptions."""
     metrics.increment(ERRORS_BY_TYPE, type=type(exc).__name__)
-    logging.exception("Unhandled exception occurred.")
+    # ServerErrorMiddleware reaches this handler after the request context has been restored.
+    request_id = resolve_request_id(getattr(request.state, "request_id", None))
+    token = request_id_var.set(request_id)
+    try:
+        logging.exception("Unhandled exception occurred.")
+    finally:
+        request_id_var.reset(token)
+    headers = _security_headers(request)
+    headers[REQUEST_ID_HEADER] = request_id
     return JSONResponse(
         status_code=500,
         content={
@@ -323,7 +355,7 @@ async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONR
             "message": "Internal Server Error. Please try again later.",
             "timestamp": datetime.datetime.now(IST).isoformat(),
         },
-        headers=_security_headers(request),
+        headers=headers,
     )
 
 
@@ -518,15 +550,26 @@ def main() -> None:
     parser = _build_arg_parser()
     args = parser.parse_args()
 
-    # Set up logging configuration
     logging_level = logging.DEBUG if args.debug else logging.INFO
-    logging.basicConfig(
-        level=logging_level,
-        format="%(asctime)s - %(levelname)s - %(filename)s:%(funcName)s:%(lineno)d - %(message)s",
-    )
+    log_config = copy.deepcopy(uvicorn.config.LOGGING_CONFIG)
+    log_config.setdefault("filters", {})["request_id"] = {"()": "app.request_id.RequestIdFilter"}
+    log_config["formatters"]["app"] = {
+        "format": "%(request_id)s - %(asctime)s - %(levelname)s - %(filename)s:%(funcName)s:%(lineno)d - %(message)s",
+    }
+    log_config["handlers"]["app"] = {
+        "class": "logging.StreamHandler",
+        "formatter": "app",
+        "filters": ["request_id"],
+    }
+    log_config["root"] = {
+        "level": logging.getLevelName(logging_level),
+        "handlers": ["app"],
+    }
+    # Keep upstream transport diagnostics out of application debug logs.
+    log_config["loggers"]["httpcore2"] = {"level": "INFO"}
+    logging.config.dictConfig(log_config)
 
-    # Run the app
-    uvicorn.run("app.app:app", host=args.host, port=args.port, reload=args.debug)
+    uvicorn.run("app.app:app", host=args.host, port=args.port, reload=args.debug, log_config=log_config)
 
 
 if __name__ == "__main__":  # pragma: no cover

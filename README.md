@@ -159,6 +159,11 @@ Responses to `/authenticate` and `/health` also include:
 
 - `Cache-Control: no-store`
 
+Every response also includes an `X-Request-ID` header. Quote it when reporting a problem so we can find your request in
+the application logs. The app prefers a valid `Rndr-Id` supplied by Render, then a valid caller-supplied
+`X-Request-ID`. If neither is valid, it generates a UUIDv4 hex ID. A valid ID contains 1–128 ASCII letters, digits, or
+the characters `.`, `_`, and `-`.
+
 ### `/authenticate`
 
 You can send a request to the `/authenticate` endpoint with the user's credentials and the API will return a JSON

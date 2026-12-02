@@ -69,6 +69,25 @@ def test_every_documented_response_has_a_schema(schema):
                 assert "schema" in content, f"{verb} {path} {code} {media_type} has no schema"
 
 
+def test_request_id_schema_only_constrains_the_response_header(schema):
+    """The API accepts any request header string and always returns a validated ID."""
+    health = schema["paths"]["/health"]["get"]
+    request_id_parameter = next(
+        parameter
+        for parameter in health["parameters"]
+        if parameter["in"] == "header" and parameter["name"] == "X-Request-ID"
+    )
+    assert request_id_parameter["schema"] == {"type": "string"}
+
+    response_id = health["responses"]["200"]["headers"]["X-Request-ID"]
+    assert response_id["schema"] == {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128,
+        "pattern": r"^[A-Za-z0-9._-]+$",
+    }
+
+
 def test_json_examples_validate_against_the_model_they_claim(schema, documented_models):
     """An example its own declared model rejects would mislead every reader.
 
