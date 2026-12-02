@@ -298,6 +298,12 @@ def valid_request_id(request):
     return request.param
 
 
+@pytest.fixture
+def enclosing_request_id():
+    """A request ID already bound in the task that calls the ASGI app."""
+    return "outer-request-id"
+
+
 @pytest.fixture(params=list(INVALID_REQUEST_IDS.values()), ids=list(INVALID_REQUEST_IDS))
 def invalid_request_id(request):
     """Each X-Request-ID the API replaces with its own, None for a missing header, one per test."""

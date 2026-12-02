@@ -3,10 +3,16 @@ import logging
 import uuid
 from types import SimpleNamespace
 
+import httpx2
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from starlette.datastructures import Headers
+from starlette.responses import StreamingResponse
+from starlette.routing import Route
 
+from app.app import app
+from app.metrics.collector import ERRORS_BY_TYPE, MetricsCollector
 from app.request_id import (
     RENDER_REQUEST_ID_HEADER,
     REQUEST_ID_HEADER,
@@ -30,7 +36,7 @@ async def handle(sent_id):
         return response
 
     headers = {} if sent_id is None else {REQUEST_ID_HEADER: sent_id}
-    await request_id_middleware(SimpleNamespace(headers=headers), call_next)
+    await request_id_middleware(SimpleNamespace(headers=headers, state=SimpleNamespace()), call_next)
     return seen, response.headers[REQUEST_ID_HEADER]
 
 
@@ -89,7 +95,8 @@ async def test_request_id_middleware_isolates_concurrent_requests():
             seen[request_id].append(request_id_var.get())
             return SimpleNamespace(headers={})
 
-        response = await request_id_middleware(SimpleNamespace(headers={REQUEST_ID_HEADER: request_id}), call_next)
+        request = SimpleNamespace(headers={REQUEST_ID_HEADER: request_id}, state=SimpleNamespace())
+        response = await request_id_middleware(request, call_next)
         return response.headers[REQUEST_ID_HEADER]
 
     assert await asyncio.gather(run_one("req-id-1"), run_one("req-id-2")) == ["req-id-1", "req-id-2"]
@@ -132,3 +139,91 @@ def test_request_id_middleware_prefers_render_id_header():
         )
     assert response.status_code == 200
     assert response.headers[REQUEST_ID_HEADER] == "rndr-proxy-99"
+
+
+@pytest.fixture
+def unhandled_error_observations(monkeypatch, caplog):
+    collector = MetricsCollector()
+    monkeypatch.setattr("app.app.metrics", collector)
+    request_id_filter = RequestIdFilter()
+    caplog.handler.addFilter(request_id_filter)
+    try:
+        yield collector, caplog
+    finally:
+        caplog.handler.removeFilter(request_id_filter)
+
+
+@pytest.mark.asyncio
+async def test_unhandled_500_keeps_its_id_and_restores_the_callers_context(
+    monkeypatch, unhandled_error_observations, valid_request_id, enclosing_request_id
+):
+    failure = RuntimeError("Route failed before sending headers")
+
+    async def fail_before_headers(_request):
+        raise failure
+
+    route = Route("/test-failure", fail_before_headers)
+    monkeypatch.setattr(app.router, "routes", [*app.router.routes, route])
+    collector, caplog = unhandled_error_observations
+    transport = httpx2.ASGITransport(app=app, raise_app_exceptions=False)
+    token = request_id_var.set(enclosing_request_id)
+    try:
+        async with httpx2.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            response = await client.get(route.path, headers={REQUEST_ID_HEADER: valid_request_id})
+        restored_request_id = request_id_var.get()
+    finally:
+        request_id_var.reset(token)
+
+    assert response.status_code == 500
+    assert response.headers[REQUEST_ID_HEADER] == valid_request_id
+    body = response.json()
+    assert sorted(body) == ["message", "status", "timestamp"]
+    assert body["status"] is False
+    assert body["message"] == "Internal Server Error. Please try again later."
+    assert restored_request_id == enclosing_request_id
+    errors = [record for record in caplog.records if record.getMessage() == "Unhandled exception occurred."]
+    assert [record.request_id for record in errors] == [valid_request_id]
+    assert errors[0].exc_info[1] is failure
+    assert collector.snapshot().value(ERRORS_BY_TYPE.name, type="RuntimeError") == 1.0
+
+
+@pytest.mark.asyncio
+async def test_stream_failure_keeps_the_original_error_and_request_id(
+    monkeypatch, unhandled_error_observations, valid_request_id
+):
+    failure = RuntimeError("Response stream failed after sending headers")
+
+    async def body():
+        yield b"first chunk"
+        raise failure
+
+    async def fail_after_headers(_request):
+        return StreamingResponse(body())
+
+    route = Route("/test-stream-failure", fail_after_headers)
+    monkeypatch.setattr(app.router, "routes", [*app.router.routes, route])
+    collector, caplog = unhandled_error_observations
+    starts = []
+
+    async def observe_response(scope, receive, send):
+        async def record_start(message):
+            if message["type"] == "http.response.start":
+                starts.append(message)
+            await send(message)
+
+        await app(scope, receive, record_start)
+
+    transport = httpx2.ASGITransport(app=observe_response)
+    async with httpx2.AsyncClient(transport=transport, base_url="http://testserver") as client:
+        with pytest.raises(RuntimeError) as exc_info:
+            await client.get(route.path, headers={REQUEST_ID_HEADER: valid_request_id})
+
+    assert exc_info.value is failure
+    assert request_id_var.get() is None
+    assert len(starts) == 1
+    assert starts[0]["status"] == 200
+    assert Headers(raw=starts[0]["headers"])[REQUEST_ID_HEADER] == valid_request_id
+    errors = [record for record in caplog.records if record.getMessage() == "Unhandled exception occurred."]
+    assert [record.request_id for record in errors] == [valid_request_id]
+    assert errors[0].exc_info[1] is failure
+    assert collector.snapshot().value(ERRORS_BY_TYPE.name, type="RuntimeError") == 1.0

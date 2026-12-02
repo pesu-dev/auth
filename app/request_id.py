@@ -76,10 +76,12 @@ async def request_id_middleware(request: Request, call_next: Callable[[Request],
         request.headers.get(REQUEST_ID_HEADER),
         render_id=request.headers.get(RENDER_REQUEST_ID_HEADER),
     )
+    # Starlette's outer error handler shares the scope after this middleware unwinds.
+    request.state.request_id = request_id
     token = request_id_var.set(request_id)
-    # Not reset if the route raises: ServerErrorMiddleware renders that 500 above this middleware, in the same
-    # task, and its handler needs the ID. Each request runs in a task of its own, so the ID ends with it.
-    response = await call_next(request)
-    request_id_var.reset(token)
-    response.headers[REQUEST_ID_HEADER] = request_id
-    return response
+    try:
+        response = await call_next(request)
+        response.headers[REQUEST_ID_HEADER] = request_id
+        return response
+    finally:
+        request_id_var.reset(token)

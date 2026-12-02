@@ -11,20 +11,16 @@ REQUEST_ID_PARAMETER: dict[str, Any] = {
     "required": False,
     "description": (
         f"Optional correlation ID (1–{MAX_REQUEST_ID_LENGTH} ASCII letters, digits, `.`, `_`, or `-`). "
-        "If omitted or invalid, the server generates a new ID instead of failing request validation."
+        "The server prefers a valid `Rndr-Id` supplied by Render, then a valid caller ID. "
+        "If neither is valid, it generates a UUIDv4 hex ID. The server ignores invalid IDs and processes the request."
     ),
-    "schema": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": MAX_REQUEST_ID_LENGTH,
-        "pattern": r"^[A-Za-z0-9._-]+$",
-    },
+    "schema": {"type": "string"},
 }
 
 REQUEST_ID_RESPONSE_HEADER: dict[str, Any] = {
     "description": (
-        "Correlation ID for this request (`Rndr-Id` when supplied by Render's proxy, otherwise the caller's "
-        "valid `X-Request-ID`, or a generated UUID4 hex string), included in application logs."
+        "Correlation ID for this request, included in application logs. The server prefers a valid `Rndr-Id` "
+        "supplied by Render, then a valid caller `X-Request-ID`. If neither is valid, it generates a UUIDv4 hex ID."
     ),
     "schema": {
         "type": "string",

@@ -22,7 +22,9 @@ PESUAuth is a small, stateless FastAPI service. It has no database and keeps not
 
 A call to `/authenticate` goes through these steps:
 
-1. **Request ID resolution & binding:** `request_id_middleware_http` runs first, validates/echoes `X-Request-ID` (or generates a UUIDv4 hex string), binds `request_id_var` for log lines (`-` outside requests), and sets `X-Request-ID` on the response.
+1. The request ID middleware runs first and looks for a valid Render `Rndr-Id`, then a valid caller `X-Request-ID`.
+   If it finds neither, it generates a UUIDv4 hex ID. It binds the result for application logs and returns it in
+   `X-Request-ID`. Outside a request, application logs use `-`.
 1. The metrics middleware counts the request and starts timing it.
 1. FastAPI validates the body against `RequestModel`. A body that fails is answered with a `400`.
 1. The route calls `PESUAcademy.authenticate`, which opens a new HTTP client for this request only.

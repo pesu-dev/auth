@@ -55,7 +55,7 @@ from app.metrics.prometheus import PROMETHEUS_CONTENT_TYPE, MetricsFormat, rende
 from app.models import HealthModel, MetricsModel, RequestModel, ResponseModel
 from app.models.health import Environment
 from app.pesu import PESUAcademy
-from app.request_id import REQUEST_ID_HEADER, request_id_middleware, request_id_var
+from app.request_id import REQUEST_ID_HEADER, request_id_middleware, request_id_var, resolve_request_id
 
 IST = ZoneInfo("Asia/Kolkata")
 # Validation failures are labelled by field, so the label set has to be closed against a caller who
@@ -339,10 +339,15 @@ async def http_error_handler(request: Request, exc: HTTPException) -> JSONRespon
 async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
     """Handler for unhandled exceptions."""
     metrics.increment(ERRORS_BY_TYPE, type=type(exc).__name__)
-    logging.exception("Unhandled exception occurred.")
+    # ServerErrorMiddleware reaches this handler after the request context has been restored.
+    request_id = resolve_request_id(getattr(request.state, "request_id", None))
+    token = request_id_var.set(request_id)
+    try:
+        logging.exception("Unhandled exception occurred.")
+    finally:
+        request_id_var.reset(token)
     headers = _security_headers(request)
-    # Still bound here: request_id_middleware leaves it set when the route raises
-    headers[REQUEST_ID_HEADER] = request_id_var.get()
+    headers[REQUEST_ID_HEADER] = request_id
     return JSONResponse(
         status_code=500,
         content={
