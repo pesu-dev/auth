@@ -565,6 +565,8 @@ def main() -> None:
         "level": logging.getLevelName(logging_level),
         "handlers": ["app"],
     }
+    # Keep upstream transport diagnostics out of application debug logs.
+    log_config["loggers"]["httpcore2"] = {"level": "INFO"}
     logging.config.dictConfig(log_config)
 
     uvicorn.run("app.app:app", host=args.host, port=args.port, reload=args.debug, log_config=log_config)

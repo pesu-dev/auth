@@ -146,6 +146,7 @@ def test_main_function_debug_mode(mock_run, mock_dict_config, mock_parse_args):
     mock_dict_config.assert_called_once()
     applied_config = mock_dict_config.call_args.args[0]
     assert applied_config["root"]["level"] == "DEBUG"
+    assert applied_config["loggers"]["httpcore2"]["level"] == "INFO"
     assert "request_id" in applied_config["filters"]
     assert applied_config["formatters"]["app"]["format"] == (
         "%(request_id)s - %(asctime)s - %(levelname)s - %(filename)s:%(funcName)s:%(lineno)d - %(message)s"
