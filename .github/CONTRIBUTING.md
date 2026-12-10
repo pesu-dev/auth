@@ -205,6 +205,8 @@ respond promptly.
 This service handles students' PESU passwords on every request, so changes must never log, store or return a password,
 the access token PESU Academy issues, or any personal data beyond what the API already returns.
 
+Don't add CORS without a maintainer decision; see "Calling pesu-auth from a web app" in the [README](../README.md).
+
 ## ✨ Code Style Guide
 
 To keep the codebase clean and maintainable, please follow these conventions:
