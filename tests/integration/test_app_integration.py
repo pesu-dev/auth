@@ -324,6 +324,19 @@ def test_integration_health_check(client):
     assert data["message"] == "ok"
 
 
+def test_integration_authenticate_sends_no_cors_headers(client):
+    # Deliberate: /authenticate takes a PESU password, so a page on another origin must not be able to call it from
+    # the browser. Callers use their own backend instead. See "Calling pesu-auth from a web app" in the README.
+    # Adding CORS is a maintainer decision; do not change this test to make a CORS change pass.
+    origin = {"Origin": "https://example.com"}
+    preflight = client.options("/authenticate", headers={**origin, "Access-Control-Request-Method": "POST"})
+    assert preflight.status_code == 405
+    assert not [name for name in preflight.headers if name.lower().startswith("access-control-")]
+
+    actual = client.post("/authenticate", headers=origin, json={})
+    assert not [name for name in actual.headers if name.lower().startswith("access-control-")]
+
+
 def test_integration_not_found(client):
     response = client.get("/nonexistent")
     assert response.status_code == 404
