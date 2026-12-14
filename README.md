@@ -312,8 +312,10 @@ This endpoint redirects to the project's official GitHub repository with a `308`
 
 ### Calling pesu-auth from a web app
 
-pesu-auth sends no CORS headers, on purpose. JavaScript running in a browser on another origin cannot call
-`/authenticate`: the browser's preflight `OPTIONS` request gets a `405`, and the page never sees the response.
+pesu-auth sends no CORS headers, on purpose, so JavaScript on another origin cannot use `/authenticate` from a browser.
+A JSON request needs a preflight `OPTIONS` request first, which gets a `405`, so the browser never sends it. A request
+that skips the preflight, with a plain-text or form body, gets a `400` before it reaches PESU Academy, and the page
+cannot read either answer.
 
 `/authenticate` takes a student's PESU password. If any website could call it straight from the browser, a phishing
 page could collect passwords and check them through pesu-auth in one step. Server-to-server calls are not affected by
@@ -327,13 +329,12 @@ import httpx
 response = httpx.post(
     "https://pesuauth.onrender.com/authenticate",
     json={"username": username, "password": password, "profile": True},
+    timeout=30,  # httpx gives up after 5 s by default; a sign-in can take longer when PESU Academy is slow
 )
 result = response.json()
 ```
 
-The API Explorer at `/` and Swagger UI at `/docs` work because they are served from pesu-auth's own origin. Do not add
-CORS support without a maintainer decision; `tests/integration/test_app_integration.py` fails if `/authenticate` starts
-sending CORS headers.
+The API Explorer at `/` and Swagger UI at `/docs` work because they are served from pesu-auth's own origin.
 
 ### Integrating your application with the PESUAuth API
 
