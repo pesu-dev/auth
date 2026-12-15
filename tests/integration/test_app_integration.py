@@ -324,6 +324,28 @@ def test_integration_health_check(client):
     assert data["message"] == "ok"
 
 
+def test_integration_authenticate_sends_no_cors_headers(client, monkeypatch):
+    # /authenticate takes a PESU password, so no other origin may call it from a browser (README: "Calling pesu-auth
+    # from a web app"). Adding CORS is a maintainer decision, not a reason to change this test.
+    async def fake_success(*args, **kwargs):
+        return {"status": True, "message": "Login successful."}
+
+    monkeypatch.setattr("app.app.pesu_academy.authenticate", fake_success)
+    origin = {"Origin": "https://example.com"}
+
+    preflight = client.options("/authenticate", headers={**origin, "Access-Control-Request-Method": "POST"})
+    assert preflight.status_code == 405
+    assert not [name for name in preflight.headers if name.lower().startswith("access-control-")]
+
+    response = client.post(
+        "/authenticate",
+        headers=origin,
+        json={"username": "dummy_user", "password": "dummy_password"},
+    )
+    assert response.status_code == 200
+    assert not [name for name in response.headers if name.lower().startswith("access-control-")]
+
+
 def test_integration_not_found(client):
     response = client.get("/nonexistent")
     assert response.status_code == 404

@@ -310,6 +310,32 @@ responses, and how to protect and scrape the endpoint.
 
 This endpoint redirects to the project's official GitHub repository with a `308`, and takes no request parameters. A `500` would come from the catch-all handler, as on any other endpoint.
 
+### Calling pesu-auth from a web app
+
+pesu-auth sends no CORS headers, on purpose, so JavaScript on another origin cannot use `/authenticate` from a browser.
+A JSON request needs a preflight `OPTIONS` request first, which gets a `405`, so the browser never sends it. A request
+that skips the preflight, with a plain-text or form body, gets a `400` before it reaches PESU Academy, and the page
+cannot read either answer.
+
+`/authenticate` takes a student's PESU password. If any website could call it straight from the browser, a phishing
+page could collect passwords and check them through pesu-auth in one step. Server-to-server calls are not affected by
+CORS, so call pesu-auth from your application's own backend. The password then travels only from the student's browser
+to the app they chose, and from there to pesu-auth over HTTPS.
+
+```python
+import httpx
+
+# Runs on your server, in the handler that receives the student's login form.
+response = httpx.post(
+    "https://pesuauth.onrender.com/authenticate",
+    json={"username": username, "password": password, "profile": True},
+    timeout=30,  # httpx gives up after 5 s by default; a sign-in can take longer when PESU Academy is slow
+)
+result = response.json()
+```
+
+The API Explorer at `/` and Swagger UI at `/docs` work because they are served from pesu-auth's own origin.
+
 ### Integrating your application with the PESUAuth API
 
 Here is a request for a user's full profile, and the response.
