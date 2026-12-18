@@ -1587,8 +1587,10 @@
           400: "Bad request",
           401: "Unauthorized",
           422: "Unprocessable entity",
+          429: "Too many requests",
           500: "Internal server error",
           502: "Bad gateway",
+          503: "Service unavailable",
         };
         $("responses").innerHTML = Object.entries(op.responses || {})
           .map(([code, r]) => {

@@ -12,16 +12,19 @@ from app.exceptions.authentication import (
     ProfileParseError,
     UpstreamError,
 )
+from app.exceptions.limits import ServerBusyError, UpstreamUnavailableError
 from app.metrics.collector import (
     HTTP_CLIENTS,
     PROFILE_FIELD_FILTERING,
     PROFILE_PARSE_ERRORS,
+    UPSTREAM_CIRCUIT_STATE,
     UPSTREAM_REQUESTS,
     UPSTREAM_RESPONSES,
     MetricsCollector,
 )
 from app.models import ProfileModel
 from app.pesu import _CLOSE_TASKS, DISPATCHER_URL, LOGIN_URL, PESUAcademy, _upstream_call
+from app.resilience import Bulkhead, CircuitBreaker
 
 
 @pytest.fixture
@@ -1261,3 +1264,180 @@ async def test_real_subset_records(pesu, upstream, make_response, login_payload,
 
     snapshot = collector.snapshot()
     assert snapshot.value(PROFILE_FIELD_FILTERING.name, enabled="true") == 1.0
+
+
+# The circuit breaker and the bulkhead
+
+
+class RecordingBreaker(CircuitBreaker):
+    """A real breaker that also remembers every outcome reported to it."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.outcomes = []
+
+    def record(self, *, failed):
+        self.outcomes.append(failed)
+        super().record(failed=failed)
+
+
+@pytest.fixture
+def breaker():
+    return RecordingBreaker()
+
+
+@pytest.fixture
+def guarded(collector, breaker):
+    return PESUAcademy(collector, breaker=breaker)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("replies", "outcomes"),
+    [
+        # A response is PESU answering, whatever it says
+        ([httpx2.Response(401, json={"statusCode": 401})], [False]),
+        ([httpx2.Response(403)], [False]),
+        ([httpx2.Response(302, headers={"location": "https://elsewhere.example/"})], [False]),
+        ([httpx2.Response(200, content=b"<html></html>")], [False]),
+        # No response, or a 5xx, is PESU failing
+        ([httpx2.Response(500)], [True]),
+        ([httpx2.Response(503)], [True]),
+        ([httpx2.ConnectError("refused")], [True]),
+        ([httpx2.ReadTimeout("slow")], [True]),
+        # Both calls are reported, the profile fetch included
+        ([None, httpx2.Response(200, json={"status": 500, "message": "error"})], [False, False]),
+        ([None, httpx2.Response(502)], [False, True]),
+        ([None, httpx2.ConnectTimeout("slow")], [False, True]),
+    ],
+    ids=[
+        "401",
+        "403",
+        "redirect",
+        "not_json",
+        "500",
+        "503",
+        "unreachable",
+        "timeout",
+        "profile_error_in_a_200",
+        "profile_5xx",
+        "profile_timeout",
+    ],
+)
+async def test_the_breaker_counts_only_missing_responses_and_5xx_as_failures(
+    guarded, breaker, upstream, make_response, login_payload, replies, outcomes
+):
+    upstream.side_effect = [make_response(json=login_payload) if reply is None else reply for reply in replies]
+
+    # Each failure is checked elsewhere; only what the breaker is told matters here
+    with pytest.raises(Exception):
+        await guarded.authenticate("user", "pass", profile=True)
+
+    assert breaker.outcomes == outcomes
+
+
+@pytest.mark.asyncio
+async def test_a_successful_login_is_a_success_for_the_breaker(guarded, breaker, login_ok):
+    await guarded.authenticate("user", "pass")
+
+    assert breaker.outcomes == [False]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", [asyncio.CancelledError(), RuntimeError("our own bug")], ids=["cancelled", "bug"])
+async def test_an_ending_that_says_nothing_about_pesu_is_not_reported(guarded, breaker, upstream, error):
+    upstream.side_effect = error
+
+    with pytest.raises(type(error)):
+        await guarded.authenticate("user", "pass")
+
+    assert breaker.outcomes == []
+
+
+@pytest.mark.asyncio
+async def test_an_upstream_call_reports_to_a_breaker_only_when_given_one(collector, breaker, make_response):
+    async with _upstream_call(collector, "login") as sink:
+        sink.append(make_response(500))
+    async with _upstream_call(collector, "login", breaker) as sink:
+        sink.append(make_response(500))
+
+    assert breaker.outcomes == [True]
+
+
+@pytest.mark.asyncio
+async def test_an_open_circuit_sends_nothing_and_opens_no_client(collector, upstream):
+    pesu = PESUAcademy(collector, breaker=CircuitBreaker(1, 30.0))
+    upstream.side_effect = [httpx2.ConnectError("refused")]
+    with pytest.raises(UpstreamError):
+        await pesu.authenticate("user", "pass")
+
+    with pytest.raises(UpstreamUnavailableError):
+        await pesu.authenticate("user", "pass")
+
+    assert upstream.call_count == 1
+    assert _clients(collector) == {"created": 1.0, "closed": 1.0}
+
+
+@pytest.mark.asyncio
+async def test_the_gauge_follows_the_breaker(collector, upstream, make_response, login_payload):
+    clock = [0.0]
+    pesu = PESUAcademy(collector)
+    pesu._breaker = CircuitBreaker(1, 30.0, clock=lambda: clock[0], on_change=pesu._record_circuit_state)
+
+    def state():
+        return collector.snapshot().value(UPSTREAM_CIRCUIT_STATE.name)
+
+    assert state() == 0
+    upstream.side_effect = [httpx2.ConnectError("refused"), make_response(json=login_payload)]
+    with pytest.raises(UpstreamError):
+        await pesu.authenticate("user", "pass")
+    assert state() == 2
+
+    clock[0] = 30.0
+    await pesu.authenticate("user", "pass")
+    assert state() == 0
+
+
+@pytest.mark.asyncio
+async def test_the_default_breaker_reports_to_the_collector(collector, upstream):
+    pesu = PESUAcademy(collector)
+    upstream.side_effect = [httpx2.ConnectError("refused")] * 5
+    for _ in range(5):
+        with pytest.raises(UpstreamError):
+            await pesu.authenticate("user", "pass")
+
+    assert collector.snapshot().value(UPSTREAM_CIRCUIT_STATE.name) == 2
+
+
+@pytest.mark.asyncio
+async def test_the_bulkhead_caps_concurrent_logins(collector, upstream, make_response, login_payload):
+    pesu = PESUAcademy(collector, bulkhead=Bulkhead(permits=2, wait_seconds=0.01))
+    release = asyncio.Event()
+
+    async def slow_login(*args, **kwargs):
+        await release.wait()
+        return make_response(json=login_payload)
+
+    upstream.side_effect = slow_login
+    logins = [asyncio.create_task(pesu.authenticate("user", "pass")) for _ in range(2)]
+    while upstream.call_count < 2:
+        await asyncio.sleep(0)
+
+    with pytest.raises(ServerBusyError):
+        await pesu.authenticate("third", "pass")
+
+    release.set()
+    assert all(result["status"] for result in await asyncio.gather(*logins))
+    assert upstream.call_count == 2
+    assert _clients(collector) == {"created": 2.0, "closed": 2.0}
+
+
+@pytest.mark.asyncio
+async def test_a_call_cancelled_after_its_response_arrived_is_not_reported(collector, breaker, make_response):
+    with pytest.raises(asyncio.CancelledError):
+        async with _upstream_call(collector, "login", breaker) as sink:
+            sink.append(make_response(500))
+            raise asyncio.CancelledError
+
+    assert breaker.outcomes == []
+    assert collector.snapshot().value(UPSTREAM_RESPONSES.name, operation="login", status="500") == 1

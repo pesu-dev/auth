@@ -5,6 +5,7 @@ from app.metrics.collector import (
     FAMILIES,
     PROCESS_START_TIME,
     REQUEST_LATENCY,
+    REQUESTS_IN_FLIGHT,
     REQUESTS_TOTAL,
     RESPONSES_BY_STATUS,
     ROUTE_LATENCY,
@@ -46,6 +47,21 @@ def test_increment_accumulates(collector):
     collector.increment(REQUESTS_TOTAL)
     collector.increment(REQUESTS_TOTAL)
     assert collector.snapshot().value(REQUESTS_TOTAL.name) == 2.0
+
+
+def test_set_overwrites_a_gauge(collector):
+    collector.set(REQUESTS_IN_FLIGHT, 3)
+    collector.set(REQUESTS_IN_FLIGHT, 1)
+
+    assert collector.snapshot().value(REQUESTS_IN_FLIGHT.name) == 1
+
+
+def test_set_checks_labels_like_increment(collector):
+    with pytest.raises(ValueError, match="expects labels"):
+        collector.set(REQUESTS_IN_FLIGHT, 1, status="200")
+    collector.set(RESPONSES_BY_STATUS, 4, status="200")
+
+    assert collector.snapshot().value(RESPONSES_BY_STATUS.name, status="200") == 4
 
 
 def test_increment_accepts_a_custom_value(collector):

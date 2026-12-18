@@ -90,6 +90,16 @@ uv run --group benchmark python analyze_benchmark.py -f ../../benchmark/results/
 is a real login to PESU Academy through the API you point it at. Keep `--num-requests` small, and do not
 run it alongside the live tests: both wait on PESU Academy, so each skews the other's timings.
 
+Every request comes from one address, so a local server turns all but the first 20 a minute away with a `429`. Start
+it with the limit off, and a `--parallel` run of more than 20 still finds the bulkhead full and gets `503`s for the
+rest:
+
+```bash
+PESU_AUTH_IP_RATE_LIMIT=0 uv run python -m app.app
+```
+
+A hosted environment keeps its limits, so benchmark it with no more than 20 requests a minute.
+
 ## Writing tests
 
 - Write tests for all new features and bug fixes
@@ -102,3 +112,6 @@ run it alongside the live tests: both wait on PESU Academy, so each skews the ot
   (`tests/unit/test_authenticate_flow.py`)
 - Put assertions about an exception after its `with pytest.raises(...)` block, not inside it, where
   they never run
+- Every test starts with the rate limits off, `PESU_AUTH_TRUSTED_PROXIES` at `0`, and a new circuit breaker and
+  bulkhead (`_fresh_limits` in `tests/conftest.py`), so one test's failed logins or upstream failures cannot affect
+  the next. A test of the limits or the breaker sets up its own, as `tests/unit/test_authenticate_flow.py` does

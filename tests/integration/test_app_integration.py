@@ -785,7 +785,7 @@ def test_integration_openapi_documents_request_id_headers(client):
             total_responses += 1
             assert REQUEST_ID_HEADER in documented_response.get("headers", {})
 
-    assert total_responses == 14
+    assert total_responses == 16
     assert "Location" in paths["/readme"]["get"]["responses"]["308"]["headers"]
     assert any(p.get("name") == "fmt" and p.get("in") == "query" for p in paths["/metrics"]["get"]["parameters"])
 

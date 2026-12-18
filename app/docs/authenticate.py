@@ -10,6 +10,14 @@ CACHE_CONTROL_HEADER = {
     }
 }
 
+# On the 429 and the 503s, which a caller should retry only after waiting
+RETRY_AFTER_HEADER = {
+    "Retry-After": {
+        "description": "Seconds to wait before trying again: a whole number, at least 1.",
+        "schema": {"type": "integer", "minimum": 1, "example": 30},
+    }
+}
+
 authenticate_docs = ApiDocs(
     request_examples={
         "requestBody": {
@@ -296,6 +304,25 @@ authenticate_docs = ApiDocs(
                 }
             },
         },
+        429: {
+            "description": (
+                "Too Many Requests - The request was turned away before reaching PESU Academy: the client has sent "
+                "too many requests (20 a minute by default), or the username has had too many failed logins (5 in "
+                "15 minutes by default). While a username is over its limit, its right password is turned away "
+                "too. Retry-After says how many seconds to wait."
+            ),
+            "headers": {**CACHE_CONTROL_HEADER, **RETRY_AFTER_HEADER},
+            "model": ResponseModel,
+            "content": {
+                "application/json": {
+                    "example": {
+                        "status": False,
+                        "message": "Too many requests. Please try again later.",
+                        "timestamp": "2024-07-28T22:30:10.103368+05:30",
+                    }
+                }
+            },
+        },
         500: {
             "description": "Internal Server Error",
             "headers": CACHE_CONTROL_HEADER,
@@ -337,6 +364,41 @@ authenticate_docs = ApiDocs(
                             "value": {
                                 "status": False,
                                 "message": "Failed to fetch the student profile from PESU Academy.",
+                                "timestamp": "2024-07-28T22:30:10.103368+05:30",
+                            },
+                        },
+                    }
+                }
+            },
+        },
+        503: {
+            "description": (
+                "Service Unavailable - The request was not sent to PESU Academy: it has been failing, so calls to "
+                "it are paused for a while, or too many logins are already in progress. Retry-After says how many "
+                "seconds to wait."
+            ),
+            "headers": {**CACHE_CONTROL_HEADER, **RETRY_AFTER_HEADER},
+            "model": ResponseModel,
+            "content": {
+                "application/json": {
+                    "examples": {
+                        "upstream_unavailable": {
+                            "summary": "PESU Academy has been failing",
+                            "description": (
+                                "PESU Academy failed several calls in a row, so calls to it are paused for 30 "
+                                "seconds. Then one request is let through to try it again."
+                            ),
+                            "value": {
+                                "status": False,
+                                "message": "PESU Academy is currently unavailable. Please try again later.",
+                                "timestamp": "2024-07-28T22:30:10.103368+05:30",
+                            },
+                        },
+                        "server_busy": {
+                            "summary": "Too many logins in progress",
+                            "value": {
+                                "status": False,
+                                "message": "The server is busy. Please try again later.",
                                 "timestamp": "2024-07-28T22:30:10.103368+05:30",
                             },
                         },

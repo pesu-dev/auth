@@ -59,15 +59,31 @@ scripts. It needs no frontend build step or third-party UI dependencies.
 
 ### Configuration
 
-| Setting                 | Default       | What it does                                                                                               |
-| ----------------------- | ------------- | ---------------------------------------------------------------------------------------------------------- |
-| `--host`                | `0.0.0.0`     | The address to listen on                                                                                   |
-| `--port`                | `5000`        | The port to listen on. Also read from `PORT`; `--port` wins when both are set                              |
-| `--debug`               | off           | Logs at `DEBUG` instead of `INFO`, and reloads the app when a file changes                                 |
-| `METRICS_TOKEN`         | unset         | Requires this bearer token on `/metrics` (see [metrics.md](metrics.md))                                    |
-| `PESU_AUTH_ENVIRONMENT` | `development` | The environment `/health` reports: `development`, `staging` or `production`. Any other value fails startup |
+| Setting                                     | Default       | What it does                                                                                               |
+| ------------------------------------------- | ------------- | ---------------------------------------------------------------------------------------------------------- |
+| `--host`                                    | `0.0.0.0`     | The address to listen on                                                                                   |
+| `--port`                                    | `5000`        | The port to listen on. Also read from `PORT`; `--port` wins when both are set                              |
+| `--debug`                                   | off           | Logs at `DEBUG` instead of `INFO`, and reloads the app when a file changes                                 |
+| `METRICS_TOKEN`                             | unset         | Requires this bearer token on `/metrics` (see [metrics.md](metrics.md))                                    |
+| `PESU_AUTH_ENVIRONMENT`                     | `development` | The environment `/health` reports: `development`, `staging` or `production`. Any other value fails startup |
+| `PESU_AUTH_IP_RATE_LIMIT`                   | `20`          | `/authenticate` requests allowed per client IP address in each window. `0` turns the limit off             |
+| `PESU_AUTH_IP_RATE_WINDOW_SECONDS`          | `60`          | The window for `PESU_AUTH_IP_RATE_LIMIT`, in seconds                                                       |
+| `PESU_AUTH_USERNAME_FAILURE_LIMIT`          | `5`           | Failed logins (`401`s) allowed per username in each window. `0` turns the limit off                        |
+| `PESU_AUTH_USERNAME_FAILURE_WINDOW_SECONDS` | `900`         | The window for `PESU_AUTH_USERNAME_FAILURE_LIMIT`, in seconds                                              |
+| `PESU_AUTH_TRUSTED_PROXIES`                 | unset         | Proxies in front of the app that append to `X-Forwarded-For`. Required in `staging` and `production`       |
 
-The application reads nothing else from the environment. `.env` is only read by the tests and the benchmarks.
+The rate-limit settings are whole numbers: a window of at least 1, the others at least 0. Any other value, blank
+included, fails startup with the variable's name. They are read once, when the app starts. The rate limits are
+explained in [architecture.md](architecture.md#rate-limits).
+
+`PESU_AUTH_TRUSTED_PROXIES` says where the client's address is: with it set to N, the Nth entry of `X-Forwarded-For`
+from the right ([architecture.md](architecture.md#finding-the-clients-address)). Unset or `0`, it is the peer address,
+which is right when nothing stands in front of the app. Render needs `3`, and the app refuses to start in `staging` or
+`production` without it. Behind one reverse proxy of your own that appends to `X-Forwarded-For`, such as nginx with
+`proxy_add_x_forwarded_for`, use `1`.
+
+The application reads nothing else from the environment. `.env` is only read by the tests and the benchmarks, so a bad
+rate-limit setting left in `.env` stops the tests from importing the app.
 
 ## Coding agents
 
