@@ -43,7 +43,7 @@ class RateLimitError(PESUAcademyError):
 
 
 class UpstreamUnavailableError(PESUAcademyError):
-    """Raised when the circuit breaker in front of PESU Academy is open, so no call is made."""
+    """Raised when the circuit breaker in front of PESU Academy is open, or its trial is running, so no call is made."""
 
     def __init__(
         self,

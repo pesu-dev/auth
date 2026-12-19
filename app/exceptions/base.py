@@ -24,8 +24,9 @@ class PESUAcademyError(Exception):
         self.message = message
         self.detail = detail
         self.status_code = status_code
-        # Only a 401 needs these today, to carry WWW-Authenticate. None for every other error, and
-        # JSONResponse accepts None, so the handler passes it through unconditionally.
+        # Only some errors need these: the 401 from /metrics carries WWW-Authenticate, and a 429 or 503
+        # carries Retry-After. None for every other error, and JSONResponse accepts None, so the handler
+        # passes it through unconditionally.
         self.headers = headers
         super().__init__(self.message)
 

@@ -90,15 +90,18 @@ uv run --group benchmark python analyze_benchmark.py -f ../../benchmark/results/
 is a real login to PESU Academy through the API you point it at. Keep `--num-requests` small, and do not
 run it alongside the live tests: both wait on PESU Academy, so each skews the other's timings.
 
-Every request comes from one address, so a local server turns all but the first 20 a minute away with a `429`. Start
-it with the limit off, and a `--parallel` run of more than 20 still finds the bulkhead full and gets `503`s for the
-rest:
+Every request comes from one address and signs in as one username, so the [rate limits](architecture.md#rate-limits)
+would turn much of a run away with `429`s: past 20 requests a minute from the address, and past 5 logins in progress
+at once for the username, since logins still in progress count towards its failed-login limit. Start a local server
+with both off:
 
 ```bash
-PESU_AUTH_IP_RATE_LIMIT=0 uv run python -m app.app
+PESU_AUTH_IP_RATE_LIMIT=0 PESU_AUTH_USERNAME_FAILURE_LIMIT=0 uv run python -m app.app
 ```
 
-A hosted environment keeps its limits, so benchmark it with no more than 20 requests a minute.
+The bulkhead stays on, so with `--max-workers` above 20, a login that finds every slot taken for 2 seconds gets a
+`503`. A hosted environment keeps its limits: benchmark it with no more than 20 requests a minute and
+`--max-workers 5` or fewer.
 
 ## Writing tests
 

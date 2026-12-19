@@ -420,7 +420,7 @@ def test_a_username_with_too_many_failed_logins_is_turned_away_even_with_the_rig
         assert_error_body(_authenticate(client), 401)
     wire.routes[LOGIN_URL] = lambda request: make_response(json=login_payload)
 
-    # Another case of the same username: PESU does not tell them apart either
+    # Another case of the same username shares its count
     response = client.post("/authenticate", json={"username": "USER", "password": "right"})
 
     _assert_turned_away(response, 429, assert_error_body)

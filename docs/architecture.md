@@ -58,10 +58,10 @@ sees.
 | `RouteNotFoundError`        | `404`  | No route serves the path                                          |
 | `MethodNotAllowedError`     | `405`  | The path is not served for the method                             |
 | `ProfileParseError`         | `422`  | The profile response could not be parsed, so PESU's API changed   |
-| `UpstreamError`             | `502`  | The login failed: PESU Academy was unreachable or answered oddly  |
 | `RateLimitError`            | `429`  | The client or the username is over its rate limit                 |
+| `UpstreamError`             | `502`  | The login failed: PESU Academy was unreachable or answered oddly  |
 | `ProfileFetchError`         | `502`  | The profile fetch failed, or PESU Academy declined to serve it    |
-| `UpstreamUnavailableError`  | `503`  | The circuit breaker is open, so PESU Academy was not called       |
+| `UpstreamUnavailableError`  | `503`  | The circuit breaker is open, or its trial is running              |
 | `ServerBusyError`           | `503`  | No slot in the bulkhead freed up in time                          |
 | anything else               | `500`  | An unexpected failure, rendered by the catch-all handler          |
 
@@ -97,7 +97,7 @@ with `Retry-After` set to the seconds until the request would be let through.
   every login for it is turned away, the right password included, so the limit stops guessing rather than slowing it
   down. A successful login clears the count. Usernames are compared without regard to case, and the forms of one
   account (SRN, PRN, email, phone) are separate usernames. Logins still waiting on PESU Academy count too, so a burst of
-  concurrent guesses cannot all get through.
+  concurrent guesses cannot all get through, and no more than 5 logins for one username run at once.
 
 The counts are kept in memory for one window and then forgotten, with at most 10,000 IP addresses and 10,000 usernames
 at a time; past that, the one quiet longest is forgotten. The limits and windows are set with the `PESU_AUTH_*`
@@ -111,9 +111,10 @@ the left of what the proxies appended came from the client and can be forged, so
 with `PESU_AUTH_TRUSTED_PROXIES` set to N, the client is the Nth entry from the right.
 
 On Render that is the 3rd: `X-Forwarded-For` arrives as the client's address, a Cloudflare edge's, then a private
-address of Render's that is also the peer, after whatever the client sent (checked in pesu-dev/auth#272). If there are fewer entries than N, or that entry is not
-an IP address, the request falls back to the peer address, sharing one limit with every such request. IPv6 clients are
-limited by their `/64`, since one host usually has a whole `/64` to pick addresses from.
+address of Render's that is also the peer, after whatever the client sent (checked in pesu-dev/auth#272). If there are
+fewer entries than N, or that entry is not an IP address, the request falls back to the peer address, sharing one limit
+with every such request. IPv6 clients are limited by their `/64`, since one host usually has a whole `/64` to pick
+addresses from.
 
 The app refuses to start with `PESU_AUTH_ENVIRONMENT` set to `staging` or `production` and `PESU_AUTH_TRUSTED_PROXIES`
 unset, since every client would then share one limit.

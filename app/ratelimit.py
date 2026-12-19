@@ -214,8 +214,9 @@ class FailedLoginLimiter:
     failure is a window old: otherwise the limit would only slow guessing down, not stop it.
 
     Logins still waiting on PESU count against the limit too, so a burst of concurrent guesses cannot
-    all get through before the first of them fails. Usernames are compared without case, which PESU
-    Academy ignores as well.
+    all get through before the first of them fails; it also means no more than `limit` logins for one
+    username run at once. Usernames are compared without case, so changing the case of a username
+    cannot buy fresh guesses. If PESU Academy does tell cases apart, the limit is only stricter.
     """
 
     def __init__(

@@ -223,7 +223,7 @@ the path is served for.
 - **5 failed logins in 15 minutes for each username.** Only a wrong password or an unknown user counts, and a
   successful login resets the count. While a username is over its limit, every login for it gets a `429`, the right
   password included. Letter case does not matter, but an account's SRN, PRN, email and phone number are each limited
-  separately.
+  separately. Logins still in progress count towards the limit, so no more than 5 logins for one username run at once.
 
 A request over either limit gets a `429` with `Retry-After`. Wait that many seconds before trying again; retrying
 sooner only gets another `429`. A `503` carries `Retry-After` too. It means PESU Academy has been failing, so for 30
