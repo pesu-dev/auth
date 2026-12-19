@@ -21,10 +21,14 @@ from schemathesis.checks import not_a_server_error
 from schemathesis.core.failures import FailureGroup
 from schemathesis.python.asgi import ASGIClient, shutdown_lifespans
 
+import app.app as app_module
 from app.app import app
+from app.exceptions.authentication import AuthenticationError
 from app.metrics.collector import MetricsCollector
 from app.models.upstream import StudentInfo, StudentPhoto
 from app.pesu import DISPATCHER_URL, LOGIN_URL, PESUAcademy
+from app.ratelimit import FailedLoginLimiter, SlidingWindowLimiter
+from app.resilience import Bulkhead, CircuitBreaker
 
 # Anything PESU Academy could put in a profile field instead of the value expected there
 JSON_SCALARS = st.none() | st.booleans() | st.integers() | st.floats(allow_nan=False, allow_infinity=False) | st.text()
@@ -229,6 +233,30 @@ def test_each_authentication_failure_is_documented(api_schema, wire, conformance
 
     case.validate_response(response, checks=conformance_checks)
     assert response.status_code == status
+
+
+@pytest.mark.parametrize("limit", ["ip", "username", "circuit", "bulkhead"])
+def test_each_turned_away_request_is_documented(api_schema, conformance_checks, monkeypatch, limit):
+    """The 429 and the 503s are answered before PESU Academy is called, so no generated request reaches them."""
+    pesu = app_module.pesu_academy
+    if limit == "ip":
+        monkeypatch.setattr("app.app.ip_rate_limiter", SlidingWindowLimiter(1, 60))
+        app_module.ip_rate_limiter.hit("testclient")
+    elif limit == "username":
+        monkeypatch.setattr("app.app.username_failure_limiter", FailedLoginLimiter(1, 900))
+        with pytest.raises(AuthenticationError), app_module.username_failure_limiter.attempt("u"):
+            raise AuthenticationError
+    elif limit == "circuit":
+        monkeypatch.setattr(pesu, "_breaker", CircuitBreaker(1, 30.0))
+        pesu._breaker.record(failed=True)
+    else:
+        monkeypatch.setattr(pesu, "_bulkhead", Bulkhead(permits=0, wait_seconds=0.01))
+    case = api_schema["/authenticate"]["POST"].Case()
+    with TestClient(app) as client:
+        response = client.post("/authenticate", json={"username": "u", "password": "p"})
+
+    case.validate_response(response, checks=conformance_checks)
+    assert response.status_code == (429 if limit in ("ip", "username") else 503)
 
 
 def test_an_unreadable_body_gets_a_documented_response(api_schema, conformance_checks, unreadable_body):

@@ -15,7 +15,11 @@ from typing import TYPE_CHECKING, Any, get_args
 from zoneinfo import ZoneInfo
 
 import uvicorn
-from fastapi import Depends, FastAPI
+
+# Request is imported at runtime on purpose, not under TYPE_CHECKING: the /authenticate route takes the
+# request as a parameter, and FastAPI resolves a route's annotations with get_type_hints() when it is
+# built, which would be a NameError for a name that exists only for type checkers.
+from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.routing import APIRoute
@@ -23,7 +27,6 @@ from fastapi.routing import APIRoute
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
 
-    from fastapi.requests import Request
     from fastapi.responses import Response
     from starlette.middleware.base import RequestResponseEndpoint
 
@@ -40,6 +43,7 @@ from app.docs import (
     readme_docs,
 )
 from app.exceptions.base import PESUAcademyError
+from app.exceptions.limits import RateLimitError
 from app.exceptions.request import MethodNotAllowedError, RequestBodyParseError, RouteNotFoundError
 from app.metrics.auth import require_metrics_token
 from app.metrics.collector import (
@@ -55,6 +59,16 @@ from app.metrics.prometheus import PROMETHEUS_CONTENT_TYPE, MetricsFormat, rende
 from app.models import HealthModel, MetricsModel, RequestModel, ResponseModel
 from app.models.health import Environment
 from app.pesu import PESUAcademy
+from app.ratelimit import (
+    IP_RATE_LIMIT,
+    IP_RATE_WINDOW_SECONDS,
+    USERNAME_FAILURE_LIMIT,
+    USERNAME_FAILURE_WINDOW_SECONDS,
+    FailedLoginLimiter,
+    SlidingWindowLimiter,
+    client_ip,
+    require_trusted_proxies,
+)
 from app.request_id import REQUEST_ID_HEADER, request_id_middleware, request_id_var, resolve_request_id
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -100,6 +114,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     environment = os.environ.get("PESU_AUTH_ENVIRONMENT", "development")
     if environment not in get_args(Environment):
         raise ValueError(f"PESU_AUTH_ENVIRONMENT must be development, staging or production, not {environment!r}")
+    require_trusted_proxies(environment)
     app.state.environment = environment
 
     yield
@@ -132,6 +147,9 @@ app = FastAPI(
 )
 metrics = MetricsCollector()
 pesu_academy = PESUAcademy(metrics)
+# Looked up at call time like the two above, so a test can swap in limiters of its own
+ip_rate_limiter = SlidingWindowLimiter(IP_RATE_LIMIT, IP_RATE_WINDOW_SECONDS)
+username_failure_limiter = FailedLoginLimiter(USERNAME_FAILURE_LIMIT, USERNAME_FAILURE_WINDOW_SECONDS)
 
 
 # Captured before the override below, so the schema is still built by FastAPI itself. Calling
@@ -437,10 +455,15 @@ async def readme() -> RedirectResponse:
     responses=authenticate_docs.response_examples,
     tags=["Authentication"],
 )
-async def authenticate(payload: RequestModel) -> JSONResponse:
+async def authenticate(payload: RequestModel, request: Request) -> JSONResponse:
     """Authenticate a user with their PESU credentials, and optionally return their profile.
 
     The credentials are checked by signing in to PESU Academy. They are never stored or logged.
+
+    Requests are rate-limited per client IP address, and failed logins per username; a request over
+    either limit gets a 429 without reaching PESU Academy. While PESU Academy is failing, or too many
+    logins are already in progress, a request gets a 503 instead. Both carry a Retry-After header with
+    the seconds to wait.
 
     Request body parameters:
     - username (str): The user's SRN, PRN, email address, or phone number.
@@ -469,16 +492,24 @@ async def authenticate(payload: RequestModel) -> JSONResponse:
     # payload containing a plaintext password into another layer. How many auth requests arrive is
     # already answered by route_requests_total; only the split needs the body.
     metrics.increment(AUTHENTICATION_REQUESTS, profile=str(profile).lower())
-    logging.info(f"Authenticating user={username} with PESU Academy...")
     try:
-        authentication_result.update(
-            await pesu_academy.authenticate(
-                username=username,
-                password=password,
-                profile=profile,
-                fields=fields,
-            ),
-        )
+        # Both limits before anything reaches PESU Academy, and inside the try so a request they turn
+        # away counts as a failed authentication. The client's address is used only as the key.
+        if (retry_after := ip_rate_limiter.hit(client_ip(request))) is not None:
+            raise RateLimitError(
+                retry_after=retry_after,
+                detail=f"Too many requests from the client signing in as user={username}.",
+            )
+        with username_failure_limiter.attempt(username):
+            logging.info(f"Authenticating user={username} with PESU Academy...")
+            authentication_result.update(
+                await pesu_academy.authenticate(
+                    username=username,
+                    password=password,
+                    profile=profile,
+                    fields=fields,
+                ),
+            )
     except Exception:
         # The outcome only, never the reason. errors_total{type} already names the exception class,
         # and recording it a second time here meant two counters describing one event that had to

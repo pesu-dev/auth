@@ -21,6 +21,7 @@ from app.metrics.collector import (
     RESPONSES_BY_STATUS,
     ROUTE_LATENCY,
     ROUTE_REQUESTS,
+    UPSTREAM_CIRCUIT_STATE,
     UPSTREAM_LATENCY,
     UPSTREAM_REQUESTS,
     UPSTREAM_RESPONSES,
@@ -359,6 +360,17 @@ class MetricsModel(BaseModel):
         },
     )
 
+    upstream_circuit_state: int = Field(
+        ...,
+        title="Upstream Circuit State",
+        description=(
+            "State of the circuit breaker in front of PESU Academy: 0 closed, 1 half-open, 2 open. It changes "
+            "only when a request arrives, so it still reads 2 after the cool-down until the next request is let "
+            "through as the trial."
+        ),
+        json_schema_extra={"example": 0},
+    )
+
     http_clients: dict[str, int] = Field(
         ...,
         title="HTTP Clients",
@@ -420,6 +432,7 @@ class MetricsModel(BaseModel):
             profile_field_filtering=_counts(snapshot, PROFILE_FIELD_FILTERING.name, "enabled"),
             profile_parse_errors=_counts(snapshot, PROFILE_PARSE_ERRORS.name, "reason"),
             upstream=_upstream(snapshot),
+            upstream_circuit_state=int(snapshot.value(UPSTREAM_CIRCUIT_STATE.name)),
             http_clients=_counts(snapshot, HTTP_CLIENTS.name, "event"),
             lifespan_events=_counts(snapshot, LIFESPAN_EVENTS.name, "event"),
         )

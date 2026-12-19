@@ -22,6 +22,7 @@ from app.metrics.collector import (
     HTTP_CLIENTS,
     PROFILE_FIELD_FILTERING,
     PROFILE_PARSE_ERRORS,
+    UPSTREAM_CIRCUIT_STATE,
     UPSTREAM_LATENCY,
     UPSTREAM_REQUESTS,
     UPSTREAM_RESPONSES,
@@ -29,6 +30,7 @@ from app.metrics.collector import (
 )
 from app.models.profile import ProfileField
 from app.models.upstream import UNEXPECTED_FIELDS, ErrorEnvelope, LoginResponse, ProfileResponse, Student
+from app.resilience import Bulkhead, CircuitBreaker, CircuitState
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Mapping
@@ -62,16 +64,25 @@ _CLOSE_TASKS: set[asyncio.Task[None]] = set()
 
 
 @asynccontextmanager
-async def _upstream_call(metrics: MetricsCollector, operation: str) -> AsyncGenerator[list[Any]]:
+async def _upstream_call(
+    metrics: MetricsCollector, operation: str, breaker: CircuitBreaker | None = None
+) -> AsyncGenerator[list[Any]]:
     """Time one call to PESU Academy and record its outcome.
 
     Yields a one-element list: put the response in it and the status code is recorded too. The
     upstream is the only dependency this service has, so every call through it is timed -- when
     something is slow or broken, this is what says whether it is us or them.
 
+    This is also the one place that decides what a failed call is, for the circuit breaker: no
+    response at all (a timeout or a connection failure), or a 5xx. Any other response is PESU
+    answering, a 401 and an error in a 200 included. A cancellation says nothing about PESU, and
+    neither does an exception from our own code, which some input could otherwise use to open the
+    circuit for every caller.
+
     Args:
         metrics (MetricsCollector): The collector to record into.
         operation (str): The name of the upstream operation, used as a label.
+        breaker (CircuitBreaker | None): The circuit breaker to report the outcome to, if any.
 
     Yields:
         list[Any]: A single-element sink for the response object.
@@ -84,6 +95,8 @@ async def _upstream_call(metrics: MetricsCollector, operation: str) -> AsyncGene
     # Pessimistic default, corrected once the body returns. Anything that escapes without setting
     # it -- a timeout, a connection failure -- is an error, which is the right assumption to fail to.
     outcome = "error"
+    # Whether PESU failed, for the breaker; None for an ending that says nothing about PESU
+    failed: bool | None = None
     try:
         yield sink
         outcome = "success"
@@ -93,13 +106,21 @@ async def _upstream_call(metrics: MetricsCollector, operation: str) -> AsyncGene
         # would spike the upstream error rate on every deploy and every abandoned request.
         outcome = "cancelled"
         raise
+    except httpx2.HTTPError:
+        failed = True
+        raise
     finally:
         # In a finally, so every call is counted and timed exactly once however it ended
         metrics.increment(UPSTREAM_REQUESTS, operation=operation, outcome=outcome)
         metrics.observe(UPSTREAM_LATENCY, time.perf_counter() - started, operation=operation)
         # A status exists whenever a response came back, even if something later went wrong with it
-        if sink and (status := getattr(sink[0], "status_code", None)) is not None:
+        status = getattr(sink[0], "status_code", None) if sink else None
+        if status is not None:
             metrics.increment(UPSTREAM_RESPONSES, operation=operation, status=str(status))
+            if outcome == "success":
+                failed = status >= 500
+        if breaker is not None and failed is not None:
+            breaker.record(failed=failed)
 
 
 async def _aclose_client(client: httpx2.AsyncClient, metrics: MetricsCollector) -> None:
@@ -215,7 +236,9 @@ class PESUAcademy:
 
     Every login gets its own HTTP client, used for the login and the profile call and closed before
     the login returns. Nothing is cached between logins: the mobile API needs no CSRF token, so
-    there is nothing worth preparing ahead of a request.
+    there is nothing worth preparing ahead of a request. The only state shared between logins is the
+    circuit breaker and the bulkhead in front of PESU Academy (`app.resilience`), and neither holds
+    any user data.
 
     Attributes:
         DEFAULT_FIELDS (list[str]): The profile fields returned when the caller does not choose any.
@@ -226,14 +249,34 @@ class PESUAcademy:
 
     DEFAULT_FIELDS: list[str] = list(get_args(ProfileField))
 
-    def __init__(self, metrics: MetricsCollector | None = None) -> None:
+    def __init__(
+        self,
+        metrics: MetricsCollector | None = None,
+        *,
+        breaker: CircuitBreaker | None = None,
+        bulkhead: Bulkhead | None = None,
+    ) -> None:
         """Initialize the PESUAcademy class.
 
         Args:
             metrics (MetricsCollector | None): The collector to record into. Defaults to a private
                 one, so a bare PESUAcademy() still works and simply records where nobody reads.
+            breaker (CircuitBreaker | None): The circuit breaker in front of PESU Academy. Defaults to
+                one with the standard settings that reports its state to the collector.
+            bulkhead (Bulkhead | None): The cap on concurrent logins. Defaults to the standard one.
         """
         self._metrics = metrics if metrics is not None else MetricsCollector()
+        self._breaker = breaker if breaker is not None else CircuitBreaker(on_change=self._record_circuit_state)
+        self._bulkhead = bulkhead if bulkhead is not None else Bulkhead()
+
+    def _record_circuit_state(self, state: CircuitState) -> None:
+        """Report a change of the circuit breaker's state to the collector.
+
+        Args:
+            state (CircuitState): The breaker's new state.
+        """
+        # self._metrics looked up at call time, so a test that swaps the collector sees the gauge move
+        self._metrics.set(UPSTREAM_CIRCUIT_STATE, float(state))
 
     async def _login(self, client: httpx2.AsyncClient, username: str, password: str) -> LoginResponse:
         """Log in to PESU Academy.
@@ -252,7 +295,7 @@ class PESUAcademy:
         """
         form = {"userName": username, "password": password, **LOGIN_FORM}
         try:
-            async with _upstream_call(self._metrics, "login") as sink:
+            async with _upstream_call(self._metrics, "login", self._breaker) as sink:
                 response = await client.post(LOGIN_URL, files=_multipart(form), headers=MOBILE_HEADERS)
                 sink.append(response)
         except httpx2.HTTPError as e:
@@ -306,7 +349,7 @@ class PESUAcademy:
         """
         headers = {**MOBILE_HEADERS, "Authorization": f"Bearer {access_token}"}
         try:
-            async with _upstream_call(self._metrics, "profile_fetch") as sink:
+            async with _upstream_call(self._metrics, "profile_fetch", self._breaker) as sink:
                 response = await client.post(DISPATCHER_URL, files=_multipart(PROFILE_FORM), headers=headers)
                 sink.append(response)
         except httpx2.HTTPError as e:
@@ -452,6 +495,33 @@ class PESUAcademy:
                 the login, or the login gave no token to fetch the profile with.
             ProfileFetchError: If the profile could not be fetched, or PESU Academy declined to serve it.
             ProfileParseError: If the profile response did not have the expected shape.
+            UpstreamUnavailableError: If the circuit breaker is open, so PESU Academy was not called.
+            ServerBusyError: If too many logins were already talking to PESU Academy.
+        """
+        # The breaker first, so that while it is open a login is answered at once rather than after
+        # waiting for a slot it would not use
+        with self._breaker.admit(username):
+            # The slot is held until the client is closed, so it caps open connections, not just logins
+            async with self._bulkhead.permit(username):
+                return await self._authenticate(username, password, profile, fields)
+
+    async def _authenticate(
+        self,
+        username: str,
+        password: str,
+        profile: bool,
+        fields: list[str] | None,
+    ) -> dict[str, Any]:
+        """Log in to PESU Academy and fetch the profile if asked, once the breaker and the bulkhead allow it.
+
+        Args:
+            username (str): The username of the user: their SRN, PRN, email or phone number.
+            password (str): The password of the user.
+            profile (bool): Whether to fetch the profile information or not.
+            fields (list[str] | None): The fields to fetch from the profile; None for every default field.
+
+        Returns:
+            dict[str, Any]: The authentication status, message, and the profile if it was asked for.
         """
         # Default fields to fetch if fields is not provided
         fields = self.DEFAULT_FIELDS if fields is None else fields

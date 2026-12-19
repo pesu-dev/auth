@@ -24,6 +24,10 @@ PESUAuth API acts solely as an API gateway for authenticating PESU credentials v
 - Credentials are sent only to PESU Academy, over HTTPS, through the API its mobile app uses. They are never stored or
   logged, and neither is the access token PESU Academy issues.
 - Profile data is returned to the caller and not stored.
+- To rate-limit requests, the client's IP address and the usernames of failed logins are held in memory only. Each
+  stops counting once its window has passed (a minute and 15 minutes by default), is dropped the next time its limit
+  counts a request, and is lost whenever the service restarts. They are never written to disk, and the IP address is
+  never logged or returned.
 - PESU Academy's responses also contain personal data that the API does not return (such as photos, blood group, addresses, parents'
   details and marks); PESUAuth discards it as soon as the response is read.
 - We **do not control or take responsibility** for any third-party applications or services that use this API.

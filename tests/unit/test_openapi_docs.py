@@ -18,8 +18,12 @@ from app.exceptions.authentication import (
     ProfileParseError,
     UpstreamError,
 )
+from app.exceptions.limits import RateLimitError, ServerBusyError, UpstreamUnavailableError
 from app.models import HealthModel, ProfileModel, RequestModel
 from app.pesu import PESUAcademy
+
+# The errors that tell the caller how long to wait
+RETRY_AFTER_ERRORS = (RateLimitError, UpstreamUnavailableError, ServerBusyError)
 
 
 @pytest.fixture(scope="module")
@@ -363,29 +367,52 @@ def test_each_documented_field_request_has_a_matching_response(schema):
         assert fields in answered, f"no response example returns exactly {sorted(fields)}"
 
 
+def _raise(error):
+    """An instance of an error class, with a wait for the ones that carry Retry-After."""
+    return error(retry_after=30) if error in RETRY_AFTER_ERRORS else error()
+
+
 @pytest.mark.parametrize(
     ("code", "errors"),
     [
         (401, (AuthenticationError,)),
         (422, (ProfileParseError,)),
+        (429, (RateLimitError,)),
         (502, (UpstreamError, ProfileFetchError)),
+        (503, (UpstreamUnavailableError, ServerBusyError)),
     ],
 )
 def test_the_documented_upstream_errors_match_the_exceptions(schema, code, errors):
     """Each documented failure is one this API can raise, with that exception's own message."""
     documented = {example["message"] for example in _authenticate_examples(schema, code).values()}
-    assert documented == {error().message for error in errors}
-    assert {error().status_code for error in errors} == {code}
+    assert documented == {_raise(error).message for error in errors}
+    assert {_raise(error).status_code for error in errors} == {code}
 
 
-@pytest.mark.parametrize("error", [UpstreamError, ProfileFetchError, ProfileParseError])
+@pytest.mark.parametrize("error", [UpstreamError, ProfileFetchError, ProfileParseError, *RETRY_AFTER_ERRORS])
 @patch("app.app.pesu_academy.authenticate")
 def test_the_documented_upstream_errors_match_a_real_response(mock_authenticate, client, schema, error):
-    mock_authenticate.side_effect = error()
+    mock_authenticate.side_effect = _raise(error)
     response = client.post("/authenticate", json={"username": "u", "password": "p"})
     examples = _authenticate_examples(schema, response.status_code).values()
-    # Matched by message rather than position: 502 documents two errors
-    documented = next((example for example in examples if example["message"] == error().message), None)
+    # Matched by message rather than position: 502 and 503 document two errors each
+    documented = next((example for example in examples if example["message"] == _raise(error).message), None)
     assert documented is not None, f"no {response.status_code} example documents {error.__name__}'s message"
     assert set(response.json()) == set(documented)
     assert response.json()["message"] == documented["message"]
+
+
+@pytest.mark.parametrize("error", RETRY_AFTER_ERRORS)
+@patch("app.app.pesu_academy.authenticate")
+def test_a_documented_retry_after_matches_a_real_response(mock_authenticate, client, schema, error):
+    mock_authenticate.side_effect = error(retry_after=12.3)
+    response = client.post("/authenticate", json={"username": "u", "password": "p"})
+
+    documented = schema["paths"]["/authenticate"]["post"]["responses"][str(response.status_code)]["headers"]
+    assert documented["Retry-After"]["schema"] == {"type": "integer", "minimum": 1, "example": 30}
+    assert response.headers["retry-after"] == "13"
+
+
+def test_only_the_turned_away_responses_document_retry_after(schema):
+    for code, response in schema["paths"]["/authenticate"]["post"]["responses"].items():
+        assert ("Retry-After" in response["headers"]) == (code in ("429", "503")), code

@@ -203,7 +203,8 @@ Instead, report it as described in [SECURITY.md](SECURITY.md). We take all secur
 respond promptly.
 
 This service handles students' PESU passwords on every request, so changes must never log, store or return a password,
-the access token PESU Academy issues, or any personal data beyond what the API already returns.
+the access token PESU Academy issues, or any personal data beyond what the API already returns. A client's IP address
+is personal data too: it is used only as a rate-limit key, and never logged, returned or used as a metric label.
 
 Don't add CORS without a maintainer decision; see
 [Calling pesu-auth from a web app](../README.md#calling-pesu-auth-from-a-web-app) in the README.

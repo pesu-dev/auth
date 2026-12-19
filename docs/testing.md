@@ -15,7 +15,9 @@ requests, valid and invalid, to the app and checks that every response matches t
 like the rest of `tests/unit/`.
 
 `METRICS_TOKEN` is turned off for every test, so a token in your shell or `.env` does not break the `/metrics` tests.
-The tests that need a token set it themselves.
+The tests that need a token set it themselves. The rate limits are turned off the same way (see
+[Writing tests](#writing-tests)), but their settings are still read when the app is imported, so a bad value for one of
+the `PESU_AUTH_*` variables in your shell or `.env` stops every test with an error naming it.
 
 To run tests manually:
 
@@ -90,6 +92,19 @@ uv run --group benchmark python analyze_benchmark.py -f ../../benchmark/results/
 is a real login to PESU Academy through the API you point it at. Keep `--num-requests` small, and do not
 run it alongside the live tests: both wait on PESU Academy, so each skews the other's timings.
 
+Every request comes from one address and signs in as one username, so the [rate limits](architecture.md#rate-limits)
+would turn much of a run away with `429`s: past 20 requests a minute from the address, and past 5 logins in progress
+at once for the username, since logins still in progress count towards its failed-login limit. Start a local server
+with both off:
+
+```bash
+PESU_AUTH_IP_RATE_LIMIT=0 PESU_AUTH_USERNAME_FAILURE_LIMIT=0 uv run python -m app.app
+```
+
+The bulkhead stays on, so with `--max-workers` above 20, a login that finds every slot taken for 2 seconds gets a
+`503`. A hosted environment keeps its limits: benchmark it with no more than 20 requests a minute and
+`--max-workers 5` or fewer.
+
 ## Writing tests
 
 - Write tests for all new features and bug fixes
@@ -102,3 +117,6 @@ run it alongside the live tests: both wait on PESU Academy, so each skews the ot
   (`tests/unit/test_authenticate_flow.py`)
 - Put assertions about an exception after its `with pytest.raises(...)` block, not inside it, where
   they never run
+- Every test starts with the rate limits off, `PESU_AUTH_TRUSTED_PROXIES` at `0`, and a new circuit breaker and
+  bulkhead (`_fresh_limits` in `tests/conftest.py`), so one test's failed logins or upstream failures cannot affect
+  the next. A test of the limits or the breaker sets up its own, as `tests/unit/test_authenticate_flow.py` does

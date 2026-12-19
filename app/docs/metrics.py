@@ -73,6 +73,9 @@ pesu_auth_upstream_responses_total{operation="login",status="200"} 611
 # TYPE pesu_auth_upstream_latency_seconds summary
 pesu_auth_upstream_latency_seconds_sum{operation="login"} 1586.7
 pesu_auth_upstream_latency_seconds_count{operation="login"} 773
+# HELP pesu_auth_upstream_circuit_state Circuit breaker in front of PESU Academy: 0 closed, 1 half-open, 2 open.
+# TYPE pesu_auth_upstream_circuit_state gauge
+pesu_auth_upstream_circuit_state 0
 # HELP pesu_auth_http_clients_total Upstream HTTP client lifecycle. created minus closed is how many are still open.
 # TYPE pesu_auth_http_clients_total counter
 pesu_auth_http_clients_total{event="closed"} 773
@@ -136,6 +139,7 @@ _JSON_EXAMPLE = {
             "responsesByStatus": {"200": 130, "502": 2},
         },
     },
+    "upstreamCircuitState": 0,
     "httpClients": {"closed": 773, "created": 774},
     "lifespanEvents": {"startup": 1},
 }
