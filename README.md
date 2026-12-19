@@ -109,9 +109,6 @@ that [rate limits](#rate-limits) apply to each client rather than to the proxy. 
 docker run --name pesu-auth -d -p 5000:5000 -e PESU_AUTH_TRUSTED_PROXIES=1 pesu-auth
 ```
 
-The limits themselves can be changed, or turned off with `0`, through the variables listed in
-[docs/development.md](docs/development.md#configuration).
-
 ### Running without Docker
 
 If you don't have Docker installed, you can run the API natively. Ensure you have Python 3.14 or higher
@@ -232,6 +229,10 @@ A request over either limit gets a `429` with `Retry-After`. Wait that many seco
 sooner only gets another `429`. A `503` carries `Retry-After` too. It means PESU Academy has been failing, so for 30
 seconds pesu-auth answers at once rather than making every login wait for it to time out, or that 20 logins are
 already in progress.
+
+These are the defaults. When you run pesu-auth yourself, you can change each limit and its window, or turn a limit off
+with `0`, through the variables in [docs/development.md](docs/development.md#configuration). The 30 seconds and the 20
+logins are fixed.
 
 #### Response Object
 
@@ -366,9 +367,6 @@ response = httpx.post(
     timeout=30,  # httpx gives up after 5 s by default; a sign-in can take longer when PESU Academy is slow
 )
 result = response.json()
-if response.status_code in (429, 503):
-    # Rate-limited, or PESU Academy is unavailable: ask the student to try again after this many seconds
-    retry_after = int(response.headers["Retry-After"])
 ```
 
 The API Explorer at `/` and Swagger UI at `/docs` work because they are served from pesu-auth's own origin.
