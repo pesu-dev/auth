@@ -4,10 +4,11 @@ Without them anyone can guess passwords against any student's account through th
 as PESU Academy answers, and if PESU notices it may block the one address every pesu-auth login
 comes from. Both limits are checked before anything is sent to PESU.
 
-The counts live in this process's memory, which is right for the single instance on Render. They are
-kept for the length of a window and no longer, and there are at most `MAX_KEYS` of each, so memory
-stays bounded however many clients there are. An IP address is personal data: it is used only as a
-key here, and never logged, returned or put in a metric label.
+The counts live in this process's memory, which is right for a service that runs as one process. A
+key whose last hit is a window old no longer counts, and is dropped the next time its limiter counts
+a hit; there are at most `MAX_KEYS` of each, so memory stays bounded however many clients there are.
+An IP address is personal data: it is used only as a key here, and never logged, returned or put in
+a metric label.
 
 Settings are read from the environment once, when this module is imported, so that a bad value
 stops the app from starting rather than surfacing on some later request.
@@ -37,7 +38,7 @@ UNKNOWN_CLIENT = "unknown"
 # Retry-After for a username turned away only because enough of its logins are already in progress:
 # they finish within seconds, and a success clears the username's failures
 IN_FLIGHT_RETRY_AFTER_SECONDS = 1
-# Environments that run behind Render's proxies, where the client address has to come from X-Forwarded-For
+# The hosted environments, which run behind proxies, so the client address has to come from X-Forwarded-For
 PROXIED_ENVIRONMENTS = ("staging", "production")
 
 
@@ -88,7 +89,7 @@ USERNAME_FAILURE_WINDOW_SECONDS = _whole_number(
     default=900,
     minimum=1,
 )
-# None when unset, which require_trusted_proxies refuses on Render, where it must be set
+# None when unset, which require_trusted_proxies refuses in staging and production, where it must be set
 TRUSTED_PROXIES = _whole_number(
     "PESU_AUTH_TRUSTED_PROXIES", os.environ.get("PESU_AUTH_TRUSTED_PROXIES"), default=None, minimum=0
 )
@@ -346,9 +347,9 @@ def client_ip(request: Request) -> str:
 
 
 def require_trusted_proxies(environment: str) -> None:
-    """Refuse to start on Render without knowing how to find the client's address.
+    """Refuse to start in a hosted environment without knowing how to find the client's address.
 
-    There every request reaches the app from Render's proxy, so without `PESU_AUTH_TRUSTED_PROXIES` all
+    There every request reaches the app from a proxy, so without `PESU_AUTH_TRUSTED_PROXIES` all
     clients would share one limit, and one busy client would lock out every other.
 
     Args:

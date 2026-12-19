@@ -327,21 +327,21 @@ def test_text_that_cannot_be_encoded_is_a_400(client, wire, caplog, field, asser
 
 # Rate limits, the circuit breaker and the bulkhead, seen from the caller
 
-# Render's layout: the client, a Cloudflare edge, then Render's private address
-RENDER_PROXIES = 3
+# The hosted environments' layout: the client, a Cloudflare edge, then the hosting platform's private address
+HOSTED_PROXIES = 3
 
 
 def _from(client_address, forged=()):
-    """The X-Forwarded-For Render would send for a client, after anything the client forged."""
+    """The X-Forwarded-For the hosted environments would send for a client, after anything the client forged."""
     return {"X-Forwarded-For": ", ".join([*forged, client_address, "104.16.0.1", "10.0.0.9"])}
 
 
 @pytest.fixture
 def ip_limit(monkeypatch):
-    """A per-IP limit of 2 requests a minute, with the client read from X-Forwarded-For as on Render."""
+    """A per-IP limit of 2 requests a minute, with the client read from X-Forwarded-For as when hosted."""
     limiter = SlidingWindowLimiter(2, 60)
     monkeypatch.setattr("app.app.ip_rate_limiter", limiter)
-    monkeypatch.setattr("app.ratelimit.TRUSTED_PROXIES", RENDER_PROXIES)
+    monkeypatch.setattr("app.ratelimit.TRUSTED_PROXIES", HOSTED_PROXIES)
     return limiter
 
 

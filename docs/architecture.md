@@ -83,8 +83,8 @@ sees.
   only probe; nothing calls PESU Academy in the background. A failed call is a timeout, a connection failure or a `5xx`.
   A `401`, any other response, and a cancelled call are not. `upstream_circuit_state` reports the state.
 
-The breaker and the bulkhead live in this process's memory, which suits the single instance on Render. Their defaults
-are constants in `app/resilience.py`.
+The breaker and the bulkhead live in this process's memory, which suits a service that runs as one process. Their
+defaults are constants in `app/resilience.py`.
 
 ## Rate limits
 
@@ -99,22 +99,24 @@ with `Retry-After` set to the seconds until the request would be let through.
   account (SRN, PRN, email, phone) are separate usernames. Logins still waiting on PESU Academy count too, so a burst of
   concurrent guesses cannot all get through, and no more than 5 logins for one username run at once.
 
-The counts are kept in memory for one window and then forgotten, with at most 10,000 IP addresses and 10,000 usernames
-at a time; past that, the one quiet longest is forgotten. The limits and windows are set with the `PESU_AUTH_*`
-variables in [development.md](development.md#configuration).
+The counts are kept in memory only, and lost when the process restarts. A key stops counting once its last hit is a
+window old, and is dropped the next time its limiter counts a hit. Each limiter remembers at most 10,000 IP addresses or
+usernames at a time; past that, the one quiet longest is forgotten. The limits and windows are set with the
+`PESU_AUTH_*` variables in [development.md](development.md#configuration).
 
 ### Finding the client's address
 
-On Render every request reaches the app from Render's own proxy, so the peer address is the same for every client. The
-real one is in `X-Forwarded-For`, which each proxy on the way appends the address it was connected from to. Anything to
-the left of what the proxies appended came from the client and can be forged, so `client_ip` counts from the right:
-with `PESU_AUTH_TRUSTED_PROXIES` set to N, the client is the Nth entry from the right.
+In the hosted environments every request reaches the app from the hosting platform's proxy, so the peer address is the
+same for every client. The real one is in `X-Forwarded-For`, which each proxy on the way appends the address it was
+connected from to. Anything to the left of what the proxies appended came from the client and can be forged, so
+`client_ip` counts from the right: with `PESU_AUTH_TRUSTED_PROXIES` set to N, the client is the Nth entry from the
+right.
 
-On Render that is the 3rd: `X-Forwarded-For` arrives as the client's address, a Cloudflare edge's, then a private
-address of Render's that is also the peer, after whatever the client sent (checked in pesu-dev/auth#272). If there are
-fewer entries than N, or that entry is not an IP address, the request falls back to the peer address, sharing one limit
-with every such request. IPv6 clients are limited by their `/64`, since one host usually has a whole `/64` to pick
-addresses from.
+In the hosted environments that is the 3rd: `X-Forwarded-For` arrives as the client's address, a Cloudflare edge's, then
+a private address of the hosting platform's that is also the peer, after whatever the client sent (checked in
+pesu-dev/auth#272). If there are fewer entries than N, or that entry is not an IP address, the request falls back to the
+peer address, sharing one limit with every such request. IPv6 clients are limited by their `/64`, since one host usually
+has a whole `/64` to pick addresses from.
 
 The app refuses to start with `PESU_AUTH_ENVIRONMENT` set to `staging` or `production` and `PESU_AUTH_TRUSTED_PROXIES`
 unset, since every client would then share one limit.
@@ -125,5 +127,5 @@ Passwords and the access token PESU Academy issues are never logged, stored or r
 without the submitted values, because they can include the whole request body. The username and the returned profile
 are logged at `INFO`, to trace requests.
 
-The client's IP address is used only as a rate-limit key, held in memory for one window. It is never logged, returned
-or used as a metric label; a request turned away by a limit is logged with its username only.
+The client's IP address is used only as a rate-limit key, held in memory as described in [Rate limits](#rate-limits). It
+is never logged, returned or used as a metric label; a request turned away by a limit is logged with its username only.

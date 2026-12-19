@@ -57,6 +57,10 @@ instructions. The container runs as an unprivileged user (`UID 10001:10001`) wit
 The API Explorer at `/` is served directly from `app/templates/playground.html`, which holds its HTML, styles and
 scripts. It needs no frontend build step or third-party UI dependencies.
 
+The [rate limits](architecture.md#rate-limits) apply locally too: past 20 requests a minute, or 5 failed logins for one
+username, `/authenticate` answers `429`. To try many requests by hand, start the app with them off:
+`PESU_AUTH_IP_RATE_LIMIT=0 PESU_AUTH_USERNAME_FAILURE_LIMIT=0 uv run python -m app.app`.
+
 ### Configuration
 
 | Setting                                     | Default       | What it does                                                                                               |
@@ -78,7 +82,8 @@ explained in [architecture.md](architecture.md#rate-limits).
 
 `PESU_AUTH_TRUSTED_PROXIES` says where the client's address is: with it set to N, the Nth entry of `X-Forwarded-For`
 from the right ([architecture.md](architecture.md#finding-the-clients-address)). Unset or `0`, it is the peer address,
-which is right when nothing stands in front of the app. Render needs `3`, and the app refuses to start in `staging` or
+which is right when nothing stands in front of the app. The hosted environments need `3`
+([deployment.md](deployment.md#environment-variables)), and the app refuses to start in `staging` or
 `production` without it. Behind one reverse proxy of your own that appends to `X-Forwarded-For`, such as nginx with
 `proxy_add_x_forwarded_for`, use `1`.
 
@@ -207,7 +212,10 @@ changes. Add the route to the endpoint table and its own section in the README t
 Subclass `PESUAcademyError` in `app/exceptions/`, with the status code and a fixed message as defaults, and raise it
 with the specifics in `detail=`. The existing handler renders it and counts it in `errors_total` under its class name.
 Document the response in the route's `app/docs/` module and in the README's response table, and add it to the error
-table in [architecture.md](architecture.md) and the `errors_total` row in [metrics.md](metrics.md).
+table in [architecture.md](architecture.md) and the `errors_total` row in [metrics.md](metrics.md). If it sets a header,
+as `Retry-After` on a `429` or `503`, document the header in the response's `headers` too. A status no route answered
+before also needs a name in `statusNames` in `app/templates/playground.html`, or the Explorer labels it only
+"Response".
 
 ## Adding a profile field
 

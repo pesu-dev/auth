@@ -23,6 +23,9 @@ PESUAuth answers `401`. If you ask for the profile, PESUAuth fetches it too and 
 Credentials are only ever sent to PESU Academy, over HTTPS, and are never stored or logged. Nothing from one user's
 sign-in is shared with another's.
 
+To stop passwords being guessed through it, PESUAuth limits how many requests each client can send and how many
+failed logins each username can have; see [Rate limits](#rate-limits).
+
 > [!NOTE]
 > PESU Academy's mobile API is not publicly documented and can change without notice. If it does, `/authenticate`
 > may answer `422` or `502`, or return `null` for the profile fields that changed, until PESUAuth is updated to match.

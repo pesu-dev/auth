@@ -27,7 +27,7 @@ if TYPE_CHECKING:
 FAILURE_THRESHOLD = 5
 # How long the circuit stays open before one trial request is let through
 COOL_DOWN_SECONDS = 30.0
-# Logins that may talk to PESU Academy at the same time. One small Render instance cannot usefully
+# Logins that may talk to PESU Academy at the same time. One small instance cannot usefully
 # hold more than this, and a sudden flood would otherwise be passed straight on to PESU.
 MAX_CONCURRENT_LOGINS = 20
 # How long a login may wait for one of those slots. A normal login takes about a second, so a slot

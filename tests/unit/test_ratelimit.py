@@ -242,7 +242,7 @@ def test_zero_trusted_proxies_ignores_x_forwarded_for(monkeypatch):
     [
         (1, ["198.51.100.20"], "198.51.100.20"),
         (1, ["203.0.113.7, 198.51.100.20"], "198.51.100.20"),
-        # Render: the client, a Cloudflare edge, then Render's own private address
+        # Hosted: the client, a Cloudflare edge, then the hosting platform's private address
         (3, ["198.51.100.20, 104.16.0.1, 10.0.0.9"], "198.51.100.20"),
         # Whatever the client sent stays on the left, where it is not read
         (3, ["203.0.113.7, 203.0.113.8, 198.51.100.20, 104.16.0.1, 10.0.0.9"], "198.51.100.20"),
@@ -361,7 +361,7 @@ def test_a_bad_value_stops_the_app_from_importing():
 
 
 @pytest.mark.parametrize("environment", ["staging", "production"])
-def test_render_environments_refuse_to_start_without_trusted_proxies(monkeypatch, environment):
+def test_hosted_environments_refuse_to_start_without_trusted_proxies(monkeypatch, environment):
     monkeypatch.setattr("app.ratelimit.TRUSTED_PROXIES", None)
 
     with pytest.raises(ValueError, match=f"PESU_AUTH_TRUSTED_PROXIES must be set in {environment}"):

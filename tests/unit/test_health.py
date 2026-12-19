@@ -60,8 +60,8 @@ def test_an_invalid_environment_stops_startup(monkeypatch, invalid_environment):
 
 
 @pytest.mark.parametrize("environment", ["staging", "production"])
-def test_render_environments_without_trusted_proxies_stop_startup(monkeypatch, environment):
-    """Behind Render's proxies every client would otherwise share one rate limit."""
+def test_hosted_environments_without_trusted_proxies_stop_startup(monkeypatch, environment):
+    """Behind the hosting platform's proxies every client would otherwise share one rate limit."""
     monkeypatch.setenv("PESU_AUTH_ENVIRONMENT", environment)
     monkeypatch.setattr("app.ratelimit.TRUSTED_PROXIES", None)
     with pytest.raises(ValueError, match=f"PESU_AUTH_TRUSTED_PROXIES must be set in {environment}"):
