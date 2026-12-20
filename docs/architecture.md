@@ -84,7 +84,10 @@ sees.
   only probe; nothing calls PESU Academy in the background. A failed call is a timeout, a connection failure or a `5xx`.
   A `401`, any other response, and a cancelled call are not. `upstream_circuit_state` reports the state. The login and
   the profile calls share one count, and a successful login resets it. So if only the profile calls fail, the circuit
-  does not open: each login with a profile waits out the timeout, while logins without one keep working.
+  seldom opens: each login with a profile waits out the timeout, while logins without one keep working. It opens only
+  when five profile calls fail with no successful login between them, as when several logins with a profile run at
+  once, and then logins without a profile are turned away too until the trial after the cool-down. A breaker per call
+  is #273.
 
 The breaker and the bulkhead live in this process's memory, which suits a service that runs as one process. Their
 defaults are constants in `app/resilience.py`.
