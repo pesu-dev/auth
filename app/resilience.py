@@ -30,9 +30,10 @@ COOL_DOWN_SECONDS = 30.0
 # Logins that may talk to PESU Academy at the same time. One small instance cannot usefully
 # hold more than this, and a sudden flood would otherwise be passed straight on to PESU.
 MAX_CONCURRENT_LOGINS = 20
-# How long a login may wait for one of those slots. A normal login takes about a second, so a slot
-# that does not free up within this is a sign of a backlog, which waiting longer would only grow.
-PERMIT_WAIT_SECONDS = 2.0
+# How long a login may wait for one of those slots. Longer than a typical login (about 2.5 seconds, and
+# 0.9 more for the profile, in the 5.0.0 benchmarks), so a burst of a few more than 20 waits for the
+# first logins to finish; a backlog that outlasts this is turned away rather than left to grow.
+PERMIT_WAIT_SECONDS = 5.0
 # Retry-After for a request turned away because others are busy, rather than for a set time: the
 # bulkhead is full, or the breaker's trial request is still running
 BUSY_RETRY_AFTER_SECONDS = 5
@@ -102,18 +103,18 @@ class CircuitBreaker:
         if self._on_change is not None:
             self._on_change(state)
 
-    @contextmanager
-    def admit(self, username: str) -> Generator[None]:
-        """Let a request through to PESU Academy, or turn it away while the circuit is open.
+    def _let_through(self, username: str, *, is_trial: bool) -> bool:
+        """Decide whether a request may call PESU Academy now.
 
         Args:
             username (str): The username of the user, for the log.
+            is_trial (bool): Whether this request is already the trial.
 
-        Yields:
-            None: Once the request is let through.
+        Returns:
+            bool: Whether this request is the trial.
 
         Raises:
-            UpstreamUnavailableError: If the circuit is open, or half-open with its trial still running.
+            UpstreamUnavailableError: If the circuit is open, or half-open with another request as its trial.
         """
         if self._state is CircuitState.OPEN:
             remaining = self._opened_at + self._cool_down_seconds - self._clock()
@@ -123,16 +124,41 @@ class CircuitBreaker:
                     detail=f"The circuit to PESU Academy is open; turned away user={username}.",
                 )
             self._change(CircuitState.HALF_OPEN)
-        is_trial = False
-        if self._state is CircuitState.HALF_OPEN:
+        if self._state is CircuitState.HALF_OPEN and not is_trial:
             if self._trial_in_flight:
                 raise UpstreamUnavailableError(
                     retry_after=BUSY_RETRY_AFTER_SECONDS,
                     detail=f"The circuit to PESU Academy is half-open, its trial running; turned away user={username}.",
                 )
-            self._trial_in_flight = is_trial = True
+            self._trial_in_flight = True
+            return True
+        return is_trial
+
+    @contextmanager
+    def admit(self, username: str) -> Generator[Callable[[], None]]:
+        """Let a request through to PESU Academy, or turn it away while the circuit is open.
+
+        The circuit can open after a request is let through but before it calls PESU, while it waits
+        for a slot in the bulkhead. So the block is given a check to call once it is about to call PESU:
+        it raises just as being turned away here would.
+
+        Args:
+            username (str): The username of the user, for the log.
+
+        Yields:
+            Callable[[], None]: The check to call just before calling PESU Academy.
+
+        Raises:
+            UpstreamUnavailableError: If the circuit is open, or half-open with its trial still running.
+        """
+        is_trial = self._let_through(username, is_trial=False)
+
+        def check() -> None:
+            nonlocal is_trial
+            is_trial = self._let_through(username, is_trial=is_trial)
+
         try:
-            yield
+            yield check
         finally:
             # However the trial ended. If it recorded no outcome -- it was cancelled, turned away by the
             # bulkhead, or failed in our own code before PESU answered -- the circuit is still half-open,

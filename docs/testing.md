@@ -101,7 +101,7 @@ with both off:
 PESU_AUTH_IP_RATE_LIMIT=0 PESU_AUTH_USERNAME_FAILURE_LIMIT=0 uv run python -m app.app
 ```
 
-The bulkhead stays on, so with `--max-workers` above 20, a login that finds every slot taken for 2 seconds gets a
+The bulkhead stays on, so with `--max-workers` above 20, a login that finds every slot taken for 5 seconds gets a
 `503`. A hosted environment keeps its limits: benchmark it with no more than 20 requests a minute and
 `--max-workers 5` or fewer.
 

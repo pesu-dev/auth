@@ -260,11 +260,17 @@ class FailedLoginLimiter:
         key = username.casefold()
         failures = self._failures.count(key)
         in_flight = self._in_flight.get(key, 0)
-        if failures + in_flight >= self.limit:
-            retry_after = self._failures.retry_after(key) if failures >= self.limit else IN_FLIGHT_RETRY_AFTER_SECONDS
+        if failures >= self.limit:
             raise RateLimitError(
-                retry_after=retry_after,
+                retry_after=self._failures.retry_after(key),
                 detail=f"Too many failed logins for user={username}.",
+            )
+        # The caller gets the same 429, but the log tells an app sending several logins at once apart
+        # from someone guessing a password
+        if failures + in_flight >= self.limit:
+            raise RateLimitError(
+                retry_after=IN_FLIGHT_RETRY_AFTER_SECONDS,
+                detail=f"Too many logins in progress for user={username}.",
             )
         self._in_flight[key] = in_flight + 1
         try:

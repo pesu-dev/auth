@@ -1379,6 +1379,34 @@ async def test_an_open_circuit_sends_nothing_and_opens_no_client(collector, upst
 
 
 @pytest.mark.asyncio
+async def test_logins_waiting_for_a_slot_are_turned_away_once_the_circuit_opens(collector, upstream):
+    """When PESU goes down, the logins holding every slot fail together; those waiting must not call it."""
+    pesu = PESUAcademy(collector, breaker=CircuitBreaker(1, 30.0), bulkhead=Bulkhead(permits=1, wait_seconds=5.0))
+    release = asyncio.Event()
+
+    async def timing_out(*args, **kwargs):
+        await release.wait()
+        raise httpx2.ReadTimeout("slow")
+
+    upstream.side_effect = timing_out
+    holding = asyncio.create_task(pesu.authenticate("first", "pass"))
+    while upstream.call_count < 1:
+        await asyncio.sleep(0)
+    waiting = asyncio.create_task(pesu.authenticate("second", "pass"))
+    # Let it start waiting for the slot
+    for _ in range(5):
+        await asyncio.sleep(0)
+    release.set()
+
+    with pytest.raises(UpstreamError):
+        await holding
+    with pytest.raises(UpstreamUnavailableError):
+        await waiting
+    assert upstream.call_count == 1
+    assert _clients(collector) == {"created": 1.0, "closed": 1.0}
+
+
+@pytest.mark.asyncio
 async def test_the_gauge_follows_the_breaker(collector, upstream, make_response, login_payload):
     clock = [0.0]
     pesu = PESUAcademy(collector)

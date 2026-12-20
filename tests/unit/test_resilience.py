@@ -160,6 +160,80 @@ def test_a_late_success_while_open_closes_the_circuit(breaker, changes):
     assert changes == [CircuitState.OPEN, CircuitState.CLOSED]
 
 
+# Checking again, for a request let through that has not called PESU yet
+
+
+def test_while_the_circuit_stays_closed_the_check_passes(breaker):
+    with breaker.admit("user") as check:
+        check()
+        breaker.record(failed=False)
+
+    assert breaker.state is CircuitState.CLOSED
+
+
+def test_the_check_turns_a_request_away_once_the_circuit_has_opened(breaker, clock):
+    """A request let through while closed, then kept waiting (for a bulkhead slot) while others failed."""
+    with breaker.admit("waiting") as check:
+        _fail(breaker, 3)
+        clock.now += 10.0
+        with pytest.raises(UpstreamUnavailableError) as exc_info:
+            check()
+
+    assert _retry_after(exc_info.value) == 20
+    assert "user=waiting" in exc_info.value.detail
+
+
+def test_the_check_turns_a_request_away_while_another_is_the_trial(breaker, clock):
+    with breaker.admit("waiting") as check:
+        _fail(breaker, 3)
+        clock.now += 30.0
+        with breaker.admit("trial"), pytest.raises(UpstreamUnavailableError) as exc_info:
+            check()
+
+    assert _retry_after(exc_info.value) == BUSY_RETRY_AFTER_SECONDS
+
+
+def test_after_the_cool_down_the_check_makes_the_request_the_trial(breaker, clock, changes):
+    with breaker.admit("waiting") as check:
+        _fail(breaker, 3)
+        clock.now += 30.0
+        check()
+        assert breaker.state is CircuitState.HALF_OPEN
+        with pytest.raises(UpstreamUnavailableError), breaker.admit("other"):
+            pass
+
+    # It ended without an outcome, so it is no longer the trial: the next request is
+    with breaker.admit("next"):
+        breaker.record(failed=False)
+    assert changes == [CircuitState.OPEN, CircuitState.HALF_OPEN, CircuitState.CLOSED]
+
+
+def test_the_trial_passes_its_own_checks(breaker, clock):
+    _fail(breaker, 3)
+    clock.now += 30.0
+
+    with breaker.admit("trial") as check:
+        check()
+        check()
+        breaker.record(failed=False)
+
+    assert breaker.state is CircuitState.CLOSED
+
+
+def test_a_trial_turned_away_by_its_check_is_no_longer_the_trial(breaker, clock):
+    _fail(breaker, 3)
+    clock.now += 30.0
+
+    with pytest.raises(UpstreamUnavailableError), breaker.admit("trial") as check:
+        # A call that started before the circuit opened fails while the trial waits
+        breaker.record(failed=True)
+        check()
+
+    clock.now += 30.0
+    with breaker.admit("next"):
+        assert breaker.state is CircuitState.HALF_OPEN
+
+
 def test_the_breaker_works_without_a_change_callback(clock):
     breaker = CircuitBreaker(1, 30.0, clock=clock)
 

@@ -168,7 +168,7 @@ def test_failed_logins_up_to_the_limit_then_every_login_is_turned_away(failures,
     assert error.message == "Too many requests. Please try again later."
     # Until the first failure is 900 seconds old
     assert _retry_after(error) == 800
-    assert "user=user" in error.detail
+    assert error.detail == "Too many failed logins for user=user."
 
 
 def test_usernames_are_compared_without_case(failures):
@@ -208,12 +208,16 @@ def test_logins_still_in_progress_count_against_the_limit(failures):
 
     # Only an in-progress login is in the way, and it finishes within seconds
     assert _retry_after(exc_info.value) == IN_FLIGHT_RETRY_AFTER_SECONDS
+    # The log does not call it failed logins, which would read as someone guessing the password
+    assert exc_info.value.detail == "Too many logins in progress for user=USER."
 
 
 def test_a_burst_of_concurrent_logins_cannot_exceed_the_limit(failures):
     with failures.attempt("user"), failures.attempt("user"):
-        with pytest.raises(RateLimitError), failures.attempt("user"):
+        with pytest.raises(RateLimitError) as exc_info, failures.attempt("user"):
             pass
+
+    assert exc_info.value.detail == "Too many logins in progress for user=user."
 
 
 def test_a_limit_of_zero_turns_the_failure_limit_off():

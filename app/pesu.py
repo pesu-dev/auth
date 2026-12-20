@@ -500,9 +500,12 @@ class PESUAcademy:
         """
         # The breaker first, so that while it is open a login is answered at once rather than after
         # waiting for a slot it would not use
-        with self._breaker.admit(username):
+        with self._breaker.admit(username) as check_circuit:
             # The slot is held until the client is closed, so it caps open connections, not just logins
             async with self._bulkhead.permit(username):
+                # Again, for the circuit may have opened while this login waited for its slot: when PESU
+                # goes down, the logins holding every slot fail together and open it
+                check_circuit()
                 return await self._authenticate(username, password, profile, fields)
 
     async def _authenticate(

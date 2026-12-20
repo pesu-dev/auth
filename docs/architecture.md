@@ -32,7 +32,8 @@ A call to `/authenticate` goes through these steps:
 1. The route checks the [rate limits](#rate-limits): the client's requests, then the username's failed logins. A
    request over either is a `429`.
 1. The route calls `PESUAcademy.authenticate`. While the [circuit breaker](#calls-to-pesu-academy) is open, that is a
-   `503` at once. Otherwise it takes one of the bulkhead's slots, or a `503` if none frees up within 2 seconds.
+   `503` at once. Otherwise it takes one of the bulkhead's slots, or a `503` if none frees up within 5 seconds. With a
+   slot, it checks the breaker again, since the circuit may have opened while it waited.
 1. It opens a new HTTP client for this request only.
 1. It logs in to PESU Academy with the username and password. A rejected login is a `401`.
 1. If a profile was asked for, it fetches it with the access token from the login, reads the fields it needs, and
@@ -76,12 +77,14 @@ sees.
 - **Values are returned as PESU Academy sends them:** a field it leaves out or sends in an unexpected shape becomes
   `null`, and is counted in `profile_parse_errors_total`.
 - **At most 20 logins at a time:** a bulkhead caps the logins talking to PESU Academy at once. A login that finds every
-  slot taken waits up to 2 seconds for one, then gets a `503` with `Retry-After: 5`.
+  slot taken waits up to 5 seconds for one, longer than a typical login, then gets a `503` with `Retry-After: 5`.
 - **A circuit breaker:** after 5 calls in a row fail, no call is made for 30 seconds, and every login gets a `503` at
   once, with `Retry-After` set to the seconds left. Then the next login is let through as a trial, and the others get a
   `503` while it runs: its success closes the circuit, its failure opens it for another 30 seconds. The trial is the
   only probe; nothing calls PESU Academy in the background. A failed call is a timeout, a connection failure or a `5xx`.
-  A `401`, any other response, and a cancelled call are not. `upstream_circuit_state` reports the state.
+  A `401`, any other response, and a cancelled call are not. `upstream_circuit_state` reports the state. The login and
+  the profile calls share one count, and a successful login resets it. So if only the profile calls fail, the circuit
+  does not open: each login with a profile waits out the timeout, while logins without one keep working.
 
 The breaker and the bulkhead live in this process's memory, which suits a service that runs as one process. Their
 defaults are constants in `app/resilience.py`.
