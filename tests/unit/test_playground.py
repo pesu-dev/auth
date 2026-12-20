@@ -126,3 +126,16 @@ def test_a_failing_health_does_not_break_the_explorer():
     assert "loadEnvironment" not in PLAYGROUND_HTML.split("async function load()")[1].split("\n      }\n")[0]
     assert ".catch(() => {});" in PLAYGROUND_HTML.split("function loadEnvironment()")[1]
     assert re.search(r"\n\s*load\(\);\n\s*loadEnvironment\(\);\n", PLAYGROUND_HTML)
+
+
+def test_every_documented_status_has_a_name():
+    """A status the schema documents but the Explorer does not name is shown as a bare "Response"."""
+    names = re.search(r"const statusNames = \{(.*?)\};", PLAYGROUND_HTML, flags=re.DOTALL).group(1)
+    named = set(re.findall(r"^\s*(\d{3}):", names, flags=re.MULTILINE))
+    with TestClient(app) as client:
+        spec = client.get("/openapi.json").json()
+    operations = [operation for path in spec["paths"].values() for operation in path.values()]
+    documented = {code for operation in operations for code in operation["responses"]}
+
+    assert documented <= named, sorted(documented - named)
+    assert {"429", "503"} <= named

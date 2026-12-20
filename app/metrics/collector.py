@@ -135,6 +135,11 @@ UPSTREAM_LATENCY = MetricFamily(
     "summary",
     ("operation",),
 )
+UPSTREAM_CIRCUIT_STATE = MetricFamily(
+    f"{METRIC_PREFIX}upstream_circuit_state",
+    "Circuit breaker in front of PESU Academy: 0 closed, 1 half-open, 2 open.",
+    "gauge",
+)
 HTTP_CLIENTS = MetricFamily(
     f"{METRIC_PREFIX}http_clients_total",
     "Upstream HTTP client lifecycle. created minus closed is how many are still open.",
@@ -167,6 +172,7 @@ FAMILIES: tuple[MetricFamily, ...] = (
     UPSTREAM_REQUESTS,
     UPSTREAM_RESPONSES,
     UPSTREAM_LATENCY,
+    UPSTREAM_CIRCUIT_STATE,
     HTTP_CLIENTS,
     LIFESPAN_EVENTS,
     REQUESTS_IN_FLIGHT,
@@ -213,10 +219,10 @@ class MetricsCollector:
 
     Deliberately unsynchronised. Every mutation is a dict read followed by a dict write with no
     await in between, so the event loop cannot interleave two increments -- a task runs to its next
-    suspension point before any other task resumes. The asyncio.Lock in app/pesu.py exists because
-    that code swaps several fields *around* an await, which is a different situation, and an
-    asyncio.Lock would give no protection against threads anyway. This reasoning stops holding under
-    `uvicorn --workers > 1` (which needs a shared store, not a lock) or on a free-threaded build.
+    suspension point before any other task resumes. The circuit breaker and rate limiters rely on the
+    same reasoning, and an asyncio.Lock would give no protection against threads anyway. This
+    reasoning stops holding under `uvicorn --workers > 1` (which needs a shared store, not a lock) or
+    on a free-threaded build.
 
     Counters live in memory and reset when the process restarts, which on Render is often. That is
     why process_start_time_seconds is exposed: a scraper needs it to tell a restart apart from a
@@ -275,6 +281,16 @@ class MetricsCollector:
         key = self._key(family, labels)
         series = self._values[family.name]
         series[key] = series.get(key, 0.0) + value
+
+    def set(self, family: MetricFamily, value: float, /, **labels: str) -> None:
+        """Set a gauge series to a value.
+
+        Args:
+            family (MetricFamily): The gauge family to record against.
+            value (float): The gauge's new value. Positional-only, like increment's.
+            **labels (str): The label set, which must match the family's declared labels.
+        """
+        self._values[family.name][self._key(family, labels)] = value
 
     def observe(self, family: MetricFamily, seconds: float, /, **labels: str) -> None:
         """Record one observation against a summary family's sum and count series.

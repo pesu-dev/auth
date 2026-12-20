@@ -57,3 +57,20 @@ def test_an_invalid_environment_stops_startup(monkeypatch, invalid_environment):
     with pytest.raises(ValueError, match="PESU_AUTH_ENVIRONMENT must be development, staging or production"):
         with TestClient(app):
             pass
+
+
+@pytest.mark.parametrize("environment", ["staging", "production"])
+def test_hosted_environments_without_trusted_proxies_stop_startup(monkeypatch, environment):
+    """Behind the hosting platform's proxies every client would otherwise share one rate limit."""
+    monkeypatch.setenv("PESU_AUTH_ENVIRONMENT", environment)
+    monkeypatch.setattr("app.ratelimit.TRUSTED_PROXIES", None)
+    with pytest.raises(ValueError, match=f"PESU_AUTH_TRUSTED_PROXIES must be set in {environment}"):
+        with TestClient(app):
+            pass
+
+
+def test_development_starts_without_trusted_proxies(monkeypatch):
+    monkeypatch.delenv("PESU_AUTH_ENVIRONMENT", raising=False)
+    monkeypatch.setattr("app.ratelimit.TRUSTED_PROXIES", None)
+    with TestClient(app) as client:
+        assert client.get("/health").status_code == 200

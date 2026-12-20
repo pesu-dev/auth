@@ -17,6 +17,8 @@ from app.exceptions.authentication import AuthenticationError, ProfileFetchError
 from app.metrics.collector import MetricsCollector
 from app.models import ResponseModel
 from app.pesu import DISPATCHER_URL, LOGIN_URL
+from app.ratelimit import FailedLoginLimiter, SlidingWindowLimiter
+from app.resilience import Bulkhead
 
 
 @pytest.fixture
@@ -41,8 +43,8 @@ def pesu_up(wire, make_response, login_payload, profile_payload):
     return wire
 
 
-def _authenticate(client, **body):
-    return client.post("/authenticate", json={"username": "user", "password": "pass", **body})
+def _authenticate(client, headers=None, **body):
+    return client.post("/authenticate", json={"username": "user", "password": "pass", **body}, headers=headers)
 
 
 @pytest.fixture
@@ -321,3 +323,172 @@ def test_text_that_cannot_be_encoded_is_a_400(client, wire, caplog, field, asser
     assert f"{field.capitalize()} contains characters that are not valid text" in result["message"]
     assert wire.requests == []
     assert not [r for r in caplog.records if r.levelname == "ERROR"]
+
+
+# Rate limits, the circuit breaker and the bulkhead, seen from the caller
+
+# The hosted environments' layout: the client, a Cloudflare edge, then the hosting platform's private address
+HOSTED_PROXIES = 3
+
+
+def _from(client_address, forged=()):
+    """The X-Forwarded-For the hosted environments would send for a client, after anything the client forged."""
+    return {"X-Forwarded-For": ", ".join([*forged, client_address, "104.16.0.1", "10.0.0.9"])}
+
+
+@pytest.fixture
+def ip_limit(monkeypatch):
+    """A per-IP limit of 2 requests a minute, with the client read from X-Forwarded-For as when hosted."""
+    limiter = SlidingWindowLimiter(2, 60)
+    monkeypatch.setattr("app.app.ip_rate_limiter", limiter)
+    monkeypatch.setattr("app.ratelimit.TRUSTED_PROXIES", HOSTED_PROXIES)
+    return limiter
+
+
+@pytest.fixture
+def failure_limit(monkeypatch):
+    """A limit of 2 failed logins per username."""
+    limiter = FailedLoginLimiter(2, 900)
+    monkeypatch.setattr("app.app.username_failure_limiter", limiter)
+    return limiter
+
+
+def _assert_turned_away(response, status, assert_error_body):
+    body = assert_error_body(response, status)
+    assert int(response.headers["retry-after"]) >= 1
+    # The same headers as every other /authenticate response
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["x-request-id"]
+    return body
+
+
+def test_a_client_over_its_limit_gets_a_429_without_reaching_pesu(
+    client, pesu_up, ip_limit, collector, caplog, assert_error_body
+):
+    for _ in range(2):
+        assert _authenticate(client, headers=_from("198.51.100.20")).status_code == 200
+
+    with caplog.at_level("INFO"):
+        response = _authenticate(client, headers=_from("198.51.100.20"))
+
+    body = _assert_turned_away(response, 429, assert_error_body)
+    assert body["message"] == "Too many requests. Please try again later."
+    assert 59 <= int(response.headers["retry-after"]) <= 60
+    assert len(pesu_up.requests) == 2
+    metrics = client.get("/metrics?fmt=json").json()
+    assert metrics["errorsByType"] == {"RateLimitError": 1}
+    assert metrics["authenticationResults"] == {"success": 2, "failure": 1}
+    assert metrics["authentication"]["total"] == 3
+    # Logged with the username, as a warning, and never with the address
+    record = next(r for r in caplog.records if r.getMessage().startswith("RateLimitError: "))
+    assert record.levelname == "WARNING"
+    assert "user=user" in record.getMessage()
+    for address in ("198.51.100.20", "104.16.0.1", "10.0.0.9"):
+        assert address not in caplog.text
+
+
+def test_forged_entries_do_not_give_a_client_a_new_limit(client, pesu_up, ip_limit, assert_error_body):
+    for forged in ("203.0.113.1", "203.0.113.2"):
+        assert _authenticate(client, headers=_from("198.51.100.20", [forged])).status_code == 200
+
+    response = _authenticate(client, headers=_from("198.51.100.20", ["203.0.113.3"]))
+
+    _assert_turned_away(response, 429, assert_error_body)
+
+
+def test_each_client_has_a_limit_of_its_own(client, pesu_up, ip_limit):
+    for _ in range(2):
+        _authenticate(client, headers=_from("198.51.100.20"))
+
+    assert _authenticate(client, headers=_from("198.51.100.21")).status_code == 200
+
+
+def test_a_request_that_fails_validation_uses_none_of_the_limit(client, pesu_up, ip_limit):
+    for _ in range(5):
+        response = client.post("/authenticate", json={"username": "user"}, headers=_from("198.51.100.20"))
+        assert response.status_code == 400
+
+    assert _authenticate(client, headers=_from("198.51.100.20")).status_code == 200
+
+
+def test_a_username_with_too_many_failed_logins_is_turned_away_even_with_the_right_password(
+    client, wire, make_response, login_payload, failure_limit, collector, assert_error_body
+):
+    wire.routes[LOGIN_URL] = lambda request: make_response(401, json={"statusCode": 401})
+    for _ in range(2):
+        assert_error_body(_authenticate(client), 401)
+    wire.routes[LOGIN_URL] = lambda request: make_response(json=login_payload)
+
+    # Another case of the same username shares its count
+    response = client.post("/authenticate", json={"username": "USER", "password": "right"})
+
+    _assert_turned_away(response, 429, assert_error_body)
+    assert 899 <= int(response.headers["retry-after"]) <= 900
+    assert len(wire.requests) == 2
+    assert client.get("/metrics?fmt=json").json()["errorsByType"] == {"AuthenticationError": 2, "RateLimitError": 1}
+    # Another username is not affected
+    assert client.post("/authenticate", json={"username": "other", "password": "p"}).status_code == 200
+
+
+def test_failures_that_are_not_a_rejected_password_do_not_count(
+    client, wire, make_response, login_payload, failure_limit, assert_error_body
+):
+    wire.routes[LOGIN_URL] = lambda request: httpx2.Response(500)
+    for _ in range(3):
+        assert_error_body(_authenticate(client), 502)
+    wire.routes[LOGIN_URL] = lambda request: make_response(json=login_payload)
+
+    assert _authenticate(client).status_code == 200
+
+
+def test_a_successful_login_clears_the_failed_ones(client, wire, make_response, login_payload, failure_limit):
+    rejected = lambda request: make_response(401, json={"statusCode": 401})  # noqa: E731
+    wire.routes[LOGIN_URL] = rejected
+    _authenticate(client)
+    wire.routes[LOGIN_URL] = lambda request: make_response(json=login_payload)
+    _authenticate(client)
+    wire.routes[LOGIN_URL] = rejected
+    _authenticate(client)
+
+    assert _authenticate(client).status_code == 401
+
+
+def test_pesu_failing_repeatedly_opens_the_circuit(client, wire, collector, assert_error_body, caplog):
+    wire.routes[LOGIN_URL] = lambda request: httpx2.ConnectError("refused", request=request)
+    for _ in range(5):
+        assert_error_body(_authenticate(client), 502)
+
+    response = _authenticate(client)
+
+    body = _assert_turned_away(response, 503, assert_error_body)
+    assert body["message"] == "PESU Academy is currently unavailable. Please try again later."
+    assert 29 <= int(response.headers["retry-after"]) <= 30
+    assert len(wire.requests) == 5
+    metrics = client.get("/metrics?fmt=json").json()
+    assert metrics["upstreamCircuitState"] == 2
+    assert metrics["errorsByType"] == {"UpstreamError": 5, "UpstreamUnavailableError": 1}
+    assert "pesu_auth_upstream_circuit_state 2" in client.get("/metrics").text
+    # A turned-away login opens no client
+    assert metrics["httpClients"] == {"created": 5, "closed": 5}
+
+
+def test_wrong_passwords_do_not_open_the_circuit(client, wire, make_response, collector):
+    wire.routes[LOGIN_URL] = lambda request: make_response(401, json={"statusCode": 401})
+
+    for _ in range(10):
+        assert _authenticate(client).status_code == 401
+
+    assert client.get("/metrics?fmt=json").json()["upstreamCircuitState"] == 0
+
+
+def test_a_full_bulkhead_answers_503(client, pesu_up, monkeypatch, assert_error_body):
+    # Every slot taken, as by logins that have not finished
+    monkeypatch.setattr("app.app.pesu_academy._bulkhead", Bulkhead(permits=0, wait_seconds=0.01))
+
+    response = _authenticate(client)
+
+    body = _assert_turned_away(response, 503, assert_error_body)
+    assert body["message"] == "The server is busy. Please try again later."
+    assert response.headers["retry-after"] == "5"
+    assert pesu_up.requests == []

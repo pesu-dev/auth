@@ -7,6 +7,20 @@ There are two environments, both hosted on Render:
 
 Both deploy workflows only run on `dev`, so always pick `dev` when starting one by hand.
 
+## Environment variables
+
+Each service sets:
+
+- `PESU_AUTH_ENVIRONMENT` to `staging` or `production`, which `/health` reports.
+- `PESU_AUTH_TRUSTED_PROXIES` to `3`, so that the rate limits apply to each client. The hosting platform's proxy is the
+  peer for every request, and the client's address is the third entry of `X-Forwarded-For` from the right
+  ([architecture.md](architecture.md#finding-the-clients-address)). Without it the app refuses to start in `staging` and
+  `production`, so a deploy fails, and a production release rolls back.
+
+The rate limits use their defaults unless the `PESU_AUTH_*` variables in [development.md](development.md#configuration)
+are set. Set a variable on staging before merging a change that needs it, since pull request previews take staging's
+variables, and on production before the next release.
+
 ## Staging
 
 Every merge to `dev` is deployed to staging automatically, once CI passes. If newer commits have landed on `dev` in the
@@ -50,3 +64,7 @@ newest release.
 - The [metrics dashboard](https://loyalplateau1250.grafana.net/public-dashboards/bd1df85e9420490f88978906b0d9fbdf)
   charts the counters from `/metrics` for both environments. The counters reset when a service restarts, which on
   Render is often.
+- A `503` from the authentication checks means calls to PESU Academy are paused because it has been failing
+  (`upstream_circuit_state` reads `2`, and `errors_total` counts `UpstreamUnavailableError`), or that 20 logins were
+  already in progress (`ServerBusyError`); see [architecture.md](architecture.md#calls-to-pesu-academy). Clients
+  turned away by the rate limits show up as `RateLimitError` in `errors_total`.

@@ -23,6 +23,9 @@ PESUAuth answers `401`. If you ask for the profile, PESUAuth fetches it too and 
 Credentials are only ever sent to PESU Academy, over HTTPS, and are never stored or logged. Nothing from one user's
 sign-in is shared with another's.
 
+To stop passwords being guessed through it, PESUAuth limits how many requests each client can send and how many
+failed logins each username can have; see [Rate limits](#rate-limits).
+
 > [!NOTE]
 > PESU Academy's mobile API is not publicly documented and can change without notice. If it does, `/authenticate`
 > may answer `422` or `502`, or return `null` for the profile fields that changed, until PESUAuth is updated to match.
@@ -98,6 +101,14 @@ following commands to start the API.
 
 1. Access the API at `http://localhost:5000/`
 
+If the container sits behind a reverse proxy of your own, tell it how many proxies append to `X-Forwarded-For`, so
+that [rate limits](#rate-limits) apply to each client rather than to the proxy. For one proxy, such as nginx with
+`proxy_add_x_forwarded_for`:
+
+```bash
+docker run --name pesu-auth -d -p 5000:5000 -e PESU_AUTH_TRUSTED_PROXIES=1 pesu-auth
+```
+
 ### Running without Docker
 
 If you don't have Docker installed, you can run the API natively. Ensure you have Python 3.14 or higher
@@ -159,6 +170,8 @@ Responses to `/authenticate` and `/health` also include:
 
 - `Cache-Control: no-store`
 
+A `429` or `503` from `/authenticate` also includes `Retry-After`: the number of seconds to wait before trying again.
+
 Every response also includes an `X-Request-ID` header. Quote it when reporting a problem so we can find your request in
 the application logs. The app prefers a valid `Rndr-Id` supplied by Render, then a valid caller-supplied
 `X-Request-ID`. If neither is valid, it generates a UUIDv4 hex ID. A valid ID contains 1–128 ASCII letters, digits, or
@@ -192,12 +205,34 @@ the string `"true"` for `profile`), an unknown key, an empty `fields` list, `fie
 | `400`    | The request body failed validation, as described above                                                                                     |
 | `401`    | PESU Academy rejected the credentials: a wrong password, or a user that does not exist                                                     |
 | `422`    | PESU Academy's profile response could not be parsed or held no profile, which means their API changed. Only when the profile was requested |
+| `429`    | Too many requests from this client, or too many failed logins for this username. See [Rate limits](#rate-limits)                           |
 | `500`    | An unexpected failure, rendered by the catch-all handler                                                                                   |
 | `502`    | PESU Academy could not be reached, timed out, or answered the login or profile request unexpectedly                                        |
+| `503`    | The request was not sent to PESU Academy: it has been failing, so calls to it are paused, or too many logins are already in progress       |
 
 Every error this API renders carries the same `{status, message, timestamp}` body, with `status` set to `false`. That
 includes a `404` for an unknown path and a `405` for an unsupported method, whose `Allow` header lists the methods
 the path is served for.
+
+#### Rate limits
+
+`/authenticate` has two limits, both checked before anything is sent to PESU Academy:
+
+- **20 requests a minute from each client IP address.** Requests that fail validation do not count. When you call
+  pesu-auth from your own backend, every user of your app shares that backend's limit.
+- **5 failed logins in 15 minutes for each username.** Only a wrong password or an unknown user counts, and a
+  successful login resets the count. While a username is over its limit, every login for it gets a `429`, the right
+  password included. Letter case does not matter, but an account's SRN, PRN, email and phone number are each limited
+  separately. Logins still in progress count towards the limit, so no more than 5 logins for one username run at once.
+
+A request over either limit gets a `429` with `Retry-After`. Wait that many seconds before trying again; retrying
+sooner only gets another `429`. A `503` carries `Retry-After` too. It means PESU Academy has been failing, so for 30
+seconds pesu-auth answers at once rather than making every login wait for it to time out, or that 20 logins are
+already in progress.
+
+These are the defaults. When you run pesu-auth yourself, you can change each limit and its window, or turn a limit off
+with `0`, through the variables in [docs/development.md](docs/development.md#configuration). The 30 seconds and the 20
+logins are fixed.
 
 #### Response Object
 

@@ -22,9 +22,9 @@ def docs(repository_root):
 def test_the_architecture_doc_lists_every_error_with_its_status(docs, error):
     """The error table is written by hand, so a new exception class, or a changed status, needs a row."""
     table = (docs / "architecture.md").read_text()
-    # Every subclass sets its status in __init__; the ones that need an argument get a placeholder
+    # Every subclass sets its status in __init__; the ones that need an argument get a placeholder of its type
     arguments = {
-        name: ""
+        name: 1 if parameter.annotation in (int, float) else ""
         for name, parameter in inspect.signature(error).parameters.items()
         if parameter.default is parameter.empty
     }

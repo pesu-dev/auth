@@ -73,6 +73,8 @@ Please provide a concise summary of the changes:
 
 - [ ] `app/app.py` – Modified `/authenticate` route logic
 - [ ] `app/pesu.py` – Updated PESU Academy login or profile handling
+- [ ] `app/resilience.py` – The circuit breaker or the bulkhead in front of PESU Academy
+- [ ] `app/ratelimit.py` – The rate limits on `/authenticate`, their settings, or finding the client's address
 - [ ] `app/exceptions/` – Error types, their status codes or messages
 - [ ] `app/metrics/` – Metrics collection, exposition or the `/metrics` token
 - [ ] `app/docs/` – OpenAPI (Swagger) examples and descriptions
