@@ -8,19 +8,6 @@ from app.exceptions.limits import ServerBusyError, UpstreamUnavailableError
 from app.resilience import BUSY_RETRY_AFTER_SECONDS, Bulkhead, CircuitBreaker, CircuitState
 
 
-class Clock:
-    def __init__(self):
-        self.now = 1000.0
-
-    def __call__(self):
-        return self.now
-
-
-@pytest.fixture
-def clock():
-    return Clock()
-
-
 @pytest.fixture
 def changes():
     return []

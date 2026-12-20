@@ -22,19 +22,6 @@ from app.ratelimit import (
 )
 
 
-class Clock:
-    def __init__(self):
-        self.now = 1000.0
-
-    def __call__(self):
-        return self.now
-
-
-@pytest.fixture
-def clock():
-    return Clock()
-
-
 def _request(forwarded_for=(), peer="10.0.0.1"):
     """A stand-in for a Starlette request: its peer address and its X-Forwarded-For headers, in order."""
     headers = Headers(raw=[(b"x-forwarded-for", value.encode()) for value in forwarded_for])
