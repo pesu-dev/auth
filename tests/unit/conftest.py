@@ -33,6 +33,12 @@ UNUSABLE_TOKENS = {"missing": None, "object": {"token": "x"}, "list": ["x"]}
 # The values PESU_AUTH_ENVIRONMENT may take, and ones the app must refuse to start with
 ENVIRONMENTS = ("development", "staging", "production")
 INVALID_ENVIRONMENTS = {"empty": "", "typo": "prod", "wrong_case": "Development"}
+# The hosted environments' proxies: X-Forwarded-For reaches the app as the client, a Cloudflare edge,
+# then the hosting platform's private address, so the client is the third entry from the right
+HOSTED_PROXIES = 3
+HOSTED_PROXY_ADDRESSES = ("104.16.0.1", "10.0.0.9")
+# Where the fake clock of the rate limiters and the circuit breaker starts
+CLOCK_START = 1000.0
 AGENT_FRONTMATTER = '---\nname: reviewer\ndescription: Reviews diffs. Read-only.\ntools: ["read"]\n---\n'
 
 # What every response must agree with the OpenAPI schema on, whatever its status
@@ -347,6 +353,44 @@ def credential_variables():
 @pytest.fixture
 def metrics_token():
     return METRICS_TOKEN
+
+
+@pytest.fixture
+def hosted_proxies():
+    return HOSTED_PROXIES
+
+
+@pytest.fixture
+def hosted_proxy_addresses():
+    return HOSTED_PROXY_ADDRESSES
+
+
+@pytest.fixture
+def forwarded_for(hosted_proxy_addresses):
+    """Build the X-Forwarded-For header the hosted environments would send for a client.
+
+    Anything the client forged comes first, then its own address, then what each proxy appended.
+    """
+
+    def _build(client_address, forged=()):
+        return {"X-Forwarded-For": ", ".join([*forged, client_address, *hosted_proxy_addresses])}
+
+    return _build
+
+
+class Clock:
+    """A monotonic clock that stands still until a test moves it, by adding to `now`."""
+
+    def __init__(self):
+        self.now = CLOCK_START
+
+    def __call__(self):
+        return self.now
+
+
+@pytest.fixture
+def clock():
+    return Clock()
 
 
 @pytest.fixture

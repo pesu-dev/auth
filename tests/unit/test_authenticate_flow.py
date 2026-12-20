@@ -327,21 +327,13 @@ def test_text_that_cannot_be_encoded_is_a_400(client, wire, caplog, field, asser
 
 # Rate limits, the circuit breaker and the bulkhead, seen from the caller
 
-# The hosted environments' layout: the client, a Cloudflare edge, then the hosting platform's private address
-HOSTED_PROXIES = 3
-
-
-def _from(client_address, forged=()):
-    """The X-Forwarded-For the hosted environments would send for a client, after anything the client forged."""
-    return {"X-Forwarded-For": ", ".join([*forged, client_address, "104.16.0.1", "10.0.0.9"])}
-
 
 @pytest.fixture
-def ip_limit(monkeypatch):
+def ip_limit(monkeypatch, hosted_proxies):
     """A per-IP limit of 2 requests a minute, with the client read from X-Forwarded-For as when hosted."""
     limiter = SlidingWindowLimiter(2, 60)
     monkeypatch.setattr("app.app.ip_rate_limiter", limiter)
-    monkeypatch.setattr("app.ratelimit.TRUSTED_PROXIES", HOSTED_PROXIES)
+    monkeypatch.setattr("app.ratelimit.TRUSTED_PROXIES", hosted_proxies)
     return limiter
 
 
@@ -364,13 +356,13 @@ def _assert_turned_away(response, status, assert_error_body):
 
 
 def test_a_client_over_its_limit_gets_a_429_without_reaching_pesu(
-    client, pesu_up, ip_limit, collector, caplog, assert_error_body
+    client, pesu_up, ip_limit, forwarded_for, hosted_proxy_addresses, collector, caplog, assert_error_body
 ):
     for _ in range(2):
-        assert _authenticate(client, headers=_from("198.51.100.20")).status_code == 200
+        assert _authenticate(client, headers=forwarded_for("198.51.100.20")).status_code == 200
 
     with caplog.at_level("INFO"):
-        response = _authenticate(client, headers=_from("198.51.100.20"))
+        response = _authenticate(client, headers=forwarded_for("198.51.100.20"))
 
     body = _assert_turned_away(response, 429, assert_error_body)
     assert body["message"] == "Too many requests. Please try again later."
@@ -384,32 +376,32 @@ def test_a_client_over_its_limit_gets_a_429_without_reaching_pesu(
     record = next(r for r in caplog.records if r.getMessage().startswith("RateLimitError: "))
     assert record.levelname == "WARNING"
     assert "user=user" in record.getMessage()
-    for address in ("198.51.100.20", "104.16.0.1", "10.0.0.9"):
+    for address in ("198.51.100.20", *hosted_proxy_addresses):
         assert address not in caplog.text
 
 
-def test_forged_entries_do_not_give_a_client_a_new_limit(client, pesu_up, ip_limit, assert_error_body):
+def test_forged_entries_do_not_give_a_client_a_new_limit(client, pesu_up, ip_limit, forwarded_for, assert_error_body):
     for forged in ("203.0.113.1", "203.0.113.2"):
-        assert _authenticate(client, headers=_from("198.51.100.20", [forged])).status_code == 200
+        assert _authenticate(client, headers=forwarded_for("198.51.100.20", [forged])).status_code == 200
 
-    response = _authenticate(client, headers=_from("198.51.100.20", ["203.0.113.3"]))
+    response = _authenticate(client, headers=forwarded_for("198.51.100.20", ["203.0.113.3"]))
 
     _assert_turned_away(response, 429, assert_error_body)
 
 
-def test_each_client_has_a_limit_of_its_own(client, pesu_up, ip_limit):
+def test_each_client_has_a_limit_of_its_own(client, pesu_up, ip_limit, forwarded_for):
     for _ in range(2):
-        _authenticate(client, headers=_from("198.51.100.20"))
+        _authenticate(client, headers=forwarded_for("198.51.100.20"))
 
-    assert _authenticate(client, headers=_from("198.51.100.21")).status_code == 200
+    assert _authenticate(client, headers=forwarded_for("198.51.100.21")).status_code == 200
 
 
-def test_a_request_that_fails_validation_uses_none_of_the_limit(client, pesu_up, ip_limit):
+def test_a_request_that_fails_validation_uses_none_of_the_limit(client, pesu_up, ip_limit, forwarded_for):
     for _ in range(5):
-        response = client.post("/authenticate", json={"username": "user"}, headers=_from("198.51.100.20"))
+        response = client.post("/authenticate", json={"username": "user"}, headers=forwarded_for("198.51.100.20"))
         assert response.status_code == 400
 
-    assert _authenticate(client, headers=_from("198.51.100.20")).status_code == 200
+    assert _authenticate(client, headers=forwarded_for("198.51.100.20")).status_code == 200
 
 
 def test_a_username_with_too_many_failed_logins_is_turned_away_even_with_the_right_password(
