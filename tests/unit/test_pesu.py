@@ -1407,6 +1407,34 @@ async def test_logins_waiting_for_a_slot_are_turned_away_once_the_circuit_opens(
 
 
 @pytest.mark.asyncio
+async def test_profile_calls_failing_together_open_the_circuit(collector, upstream, make_response, login_payload):
+    """The login and the profile share one count, so profile failures with no login between them open it (#273)."""
+    pesu = PESUAcademy(collector)
+    release = asyncio.Event()
+
+    async def profile_down(url, *args, **kwargs):
+        if url == DISPATCHER_URL:
+            await release.wait()
+            raise httpx2.ReadTimeout("slow")
+        return make_response(json=login_payload)
+
+    upstream.side_effect = profile_down
+    logins = [asyncio.create_task(pesu.authenticate(f"user{n}", "pass", profile=True)) for n in range(5)]
+    # Every login has succeeded, resetting the count, and every profile call is waiting
+    while upstream.call_count < 10:
+        await asyncio.sleep(0)
+    release.set()
+
+    assert all(
+        isinstance(result, ProfileFetchError) for result in await asyncio.gather(*logins, return_exceptions=True)
+    )
+    # A login without a profile is turned away too, until the trial after the cool-down
+    with pytest.raises(UpstreamUnavailableError):
+        await pesu.authenticate("no-profile", "pass")
+    assert upstream.call_count == 10
+
+
+@pytest.mark.asyncio
 async def test_the_gauge_follows_the_breaker(collector, upstream, make_response, login_payload):
     clock = [0.0]
     pesu = PESUAcademy(collector)
