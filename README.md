@@ -101,6 +101,8 @@ following commands to start the API.
 
 1. Access the API at `http://localhost:5000/`
 
+The image includes a `HEALTHCHECK` that calls `/health`. Run `docker ps` to see the container's health status.
+
 If the container sits behind a reverse proxy of your own, tell it how many proxies append to `X-Forwarded-For`, so
 that [rate limits](#rate-limits) apply to each client rather than to the proxy. For one proxy, such as nginx with
 `proxy_add_x_forwarded_for`:

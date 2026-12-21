@@ -186,15 +186,27 @@ locally:
     --head-pyproject pyproject.toml --head-lock uv.lock --base-ref dev
   ```
 
-- **Build image on PR, and Container security & smoke test:** verifies the image builds, runs as UID 10001, and
-  answers `/health`:
+- **Build image on PR, and Container security & smoke test:** CI builds the image and checks that the container
+  runs as UID 10001. It polls `/health` every second for up to 60 seconds, then waits up to another 60 seconds for
+  Docker to report `healthy`. CI prints the container logs on failure and stops the container after either outcome.
 
   ```bash
   docker build . --tag pesu-auth-test
   docker run --rm pesu-auth-test id -u          # prints 10001
-  docker run --rm -d --name pesu-auth-smoke -p 5000:5000 pesu-auth-test
-  sleep 5 && curl --fail http://localhost:5000/health; docker stop pesu-auth-smoke
+  docker run --rm --name pesu-auth-smoke -p 127.0.0.1:5000:5000 pesu-auth-test
   ```
+
+  In another terminal, check that `/health` responds and Docker reports `healthy`:
+
+  ```bash
+  curl --fail http://127.0.0.1:5000/health
+  docker inspect --format '{{.State.Health.Status}}' pesu-auth-smoke
+  ```
+
+  Docker probes every second while the container starts, so it usually prints `healthy` within a few seconds. If it
+  still reports `starting`, repeat the second command until it prints `healthy` or a minute has passed. To check the
+  port Render uses, start the container with `-e PORT=10000 -p 127.0.0.1:10000:10000` instead, and use port 10000.
+  The first terminal shows the container logs. Press Ctrl+C there to stop and remove the container.
 
 ## Documenting a route
 

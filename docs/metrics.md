@@ -67,6 +67,10 @@ A few definitions that are easy to assume wrongly:
 | `request_latency_seconds`             | Time to response start, all routes                                                                                                                                                                                                                                       |
 | `route_latency_seconds{method,route}` | The same, per route                                                                                                                                                                                                                                                      |
 
+The Docker image's `HEALTHCHECK` requests `GET /health` from inside the container every 30 seconds (every second
+while the container starts), and those requests are counted here like any other. A container started from the image
+therefore shows a steady stream of `/health` requests even with no outside traffic.
+
 **Failures**
 
 | Metric                           | Meaning                                                                                                                                                                                                                                                                                                                                                                          |

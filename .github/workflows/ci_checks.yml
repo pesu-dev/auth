@@ -215,20 +215,42 @@ jobs:
           fi
           echo "✅ Container verified running as unprivileged UID 10001."
 
-      - name: Verify container starts and responds to HTTP health check
+      - name: Wait for /health and Docker's healthy status
+        shell: bash
         run: |
           set -euo pipefail
-          docker run --name pesu-auth-smoke -d -p 5000:5000 pesu-auth-test
-          sleep 5
-          RESPONSE=$(curl --fail --max-time 10 http://localhost:5000/health || echo "fail")
-          if [ "$RESPONSE" = "fail" ]; then
-            echo "❌ Container did not respond to /health."
-            docker logs pesu-auth-smoke
+          docker run --name pesu-auth-smoke -d -p 127.0.0.1:5000:5000 pesu-auth-test
+
+          cleanup() {
+            if [ "$?" -ne 0 ]; then
+              docker logs pesu-auth-smoke || true
+            fi
             docker stop pesu-auth-smoke
-            exit 1
-          fi
+          }
+          trap cleanup EXIT
+
+          SECONDS=0
+          until RESPONSE=$(curl --fail --silent --max-time 1 http://127.0.0.1:5000/health); do
+            if (( SECONDS >= 60 )); then
+              echo "❌ Container did not respond to /health within 60 seconds."
+              exit 1
+            fi
+            sleep 1
+          done
+
+          SECONDS=0
+          while true; do
+            STATUS=$(docker inspect --format '{{.State.Health.Status}}' pesu-auth-smoke)
+            if [ "$STATUS" = "healthy" ]; then
+              break
+            fi
+            if (( SECONDS >= 60 )); then
+              echo "❌ Docker did not report healthy within 60 seconds (status: $STATUS)."
+              exit 1
+            fi
+            sleep 1
+          done
           echo "✅ Container is healthy and responsive: $RESPONSE"
-          docker stop pesu-auth-smoke
 
   greenlight:
     name: Greenlight - CI checks
