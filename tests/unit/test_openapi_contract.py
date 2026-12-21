@@ -9,6 +9,7 @@ responses generation cannot reach, and the pages the schema does not describe.
 """
 
 import json
+from typing import Any
 from urllib.parse import quote
 
 import httpx2
@@ -51,7 +52,7 @@ METHODS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
 # For the tests Schemathesis does not seed: derandomized, so they too send the same data on every run.
 # Their fixtures are set up once for all their examples, which is safe because each example sets
 # whatever fixture state it relies on before it sends anything.
-UNSEEDED = {"derandomize": True, "suppress_health_check": [HealthCheck.function_scoped_fixture]}
+UNSEEDED: dict[str, Any] = {"derandomize": True, "suppress_health_check": [HealthCheck.function_scoped_fixture]}
 
 
 @pytest.fixture
@@ -73,6 +74,12 @@ def api_schema(monkeypatch, wire, make_response, login_payload, profile_payload)
 
 
 schema = schemathesis.pytest.from_fixture("api_schema")
+
+
+def _asgi_client():
+    # Schemathesis types the ASGI messages as dict and Starlette as MutableMapping, so mypy cannot match the app
+    # to the client's parameter, though it is a valid ASGI app
+    return ASGIClient(app)  # type: ignore[arg-type]
 
 
 def _profile_response(data, profile_payload):
@@ -129,9 +136,11 @@ def test_every_generated_profile_gets_a_documented_response(
     profile_response = _profile_response(data, profile_payload)
     wire.routes[DISPATCHER_URL] = lambda request: httpx2.Response(200, json=profile_response)
     fields = data.draw(st.none() | st.lists(st.sampled_from(PESUAcademy.DEFAULT_FIELDS), min_size=1), label="fields")
-    body = {"username": "u", "password": "p", "profile": True} | ({} if fields is None else {"fields": fields})
+    body: dict[str, Any] = {"username": "u", "password": "p", "profile": True}
+    if fields is not None:
+        body["fields"] = fields
 
-    with ASGIClient(app) as client:
+    with _asgi_client() as client:
         response = client.post("/authenticate", json=body)
 
     api_schema["/authenticate"]["POST"].Case(body=body).validate_response(response, checks=conformance_checks)
@@ -177,7 +186,9 @@ def test_a_page_answers_any_query_and_method_as_documented(data, page, page_clie
     method = data.draw(st.sampled_from(METHODS), label="method")
     query = data.draw(st.dictionaries(st.text(), st.text(), max_size=3), label="query")
     # GET and HEAD are separate routes. getattr: other tests mount routers of their own, which have no path.
-    allowed = set().union(*[route.methods for route in app.routes if getattr(route, "path", None) == path])
+    allowed = set().union(
+        *[getattr(route, "methods", None) or set() for route in app.routes if getattr(route, "path", None) == path]
+    )
 
     response = page_client.request(method, path, params=query)
 
@@ -263,7 +274,7 @@ def test_an_unreadable_body_gets_a_documented_response(api_schema, conformance_c
     """Bodies Schemathesis cannot build from the schema, sent as raw bytes."""
     content, content_type = unreadable_body
     case = api_schema["/authenticate"]["POST"].Case()
-    with ASGIClient(app) as client:
+    with _asgi_client() as client:
         response = client.post("/authenticate", data=content, headers={"Content-Type": content_type})
 
     case.validate_response(response, checks=conformance_checks)

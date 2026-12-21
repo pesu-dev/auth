@@ -241,13 +241,13 @@ class PESUAcademy:
     any user data.
 
     Attributes:
-        DEFAULT_FIELDS (list[str]): The profile fields returned when the caller does not choose any.
+        DEFAULT_FIELDS (list[ProfileField]): The profile fields returned when the caller does not choose any.
 
     Methods:
         authenticate: Authenticate the user with the provided username and password.
     """
 
-    DEFAULT_FIELDS: list[str] = list(get_args(ProfileField))
+    DEFAULT_FIELDS: list[ProfileField] = list(get_args(ProfileField))
 
     def __init__(
         self,
@@ -474,7 +474,7 @@ class PESUAcademy:
         username: str,
         password: str,
         profile: bool = False,
-        fields: list[str] | None = None,
+        fields: list[ProfileField] | None = None,
     ) -> dict[str, Any]:
         """Authenticate the user with the provided username and password.
 
@@ -482,7 +482,7 @@ class PESUAcademy:
             username (str): The username of the user: their SRN, PRN, email or phone number.
             password (str): The password of the user.
             profile (bool, optional): Whether to fetch the profile information or not. Defaults to False.
-            fields (Optional[list[str]], optional): The fields to fetch from the profile.
+            fields (list[ProfileField] | None, optional): The fields to fetch from the profile.
             Defaults to None, which means all default fields will be fetched.
 
         Returns:
@@ -513,7 +513,7 @@ class PESUAcademy:
         username: str,
         password: str,
         profile: bool,
-        fields: list[str] | None,
+        fields: list[ProfileField] | None,
     ) -> dict[str, Any]:
         """Log in to PESU Academy and fetch the profile if asked, once the breaker and the bulkhead allow it.
 
@@ -521,7 +521,7 @@ class PESUAcademy:
             username (str): The username of the user: their SRN, PRN, email or phone number.
             password (str): The password of the user.
             profile (bool): Whether to fetch the profile information or not.
-            fields (list[str] | None): The fields to fetch from the profile; None for every default field.
+            fields (list[ProfileField] | None): The fields to fetch from the profile; None for every default field.
 
         Returns:
             dict[str, Any]: The authentication status, message, and the profile if it was asked for.

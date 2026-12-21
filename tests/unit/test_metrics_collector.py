@@ -161,7 +161,7 @@ def test_default_clock_is_wall_time():
 def test_metric_family_is_immutable():
     family = MetricFamily("x", "y", "counter")
     with pytest.raises(AttributeError):
-        family.name = "z"
+        setattr(family, "name", "z")
 
 
 def test_a_label_cannot_shadow_the_amount(collector):

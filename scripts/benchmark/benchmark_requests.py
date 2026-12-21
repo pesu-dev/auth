@@ -3,6 +3,7 @@
 import argparse
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from typing import Any
 
 from tqdm.auto import tqdm
 from util import make_request, resolve_output_path
@@ -93,11 +94,11 @@ def main() -> None:
     starts = []
     run_started = time.perf_counter()
 
-    def timed_request() -> tuple[dict, float, float]:
+    def timed_request() -> tuple[dict[str, Any], float, float]:
         """Make one request, noting when it started.
 
         Returns:
-            tuple[dict, float, float]: The response body, its latency, and when it started.
+            tuple[dict[str, Any], float, float]: The response body, its latency, and when it started.
         """
         started = time.perf_counter() - run_started
         response, elapsed = make_request(profile=profile, host=host, route=route, timeout=timeout)

@@ -2,6 +2,7 @@ import asyncio
 import logging
 import uuid
 from types import SimpleNamespace
+from typing import TYPE_CHECKING, cast
 
 import httpx2
 import pytest
@@ -22,6 +23,14 @@ from app.request_id import (
     resolve_request_id,
 )
 
+if TYPE_CHECKING:
+    from starlette.requests import Request
+
+
+def fake_request(headers) -> Request:
+    """Only the headers and state are read by the middleware, so nothing else needs to exist."""
+    return cast("Request", SimpleNamespace(headers=headers, state=SimpleNamespace()))
+
 
 async def handle(sent_id):
     """Run a request through the middleware, with `sent_id` as its header unless it is None.
@@ -36,7 +45,7 @@ async def handle(sent_id):
         return response
 
     headers = {} if sent_id is None else {REQUEST_ID_HEADER: sent_id}
-    await request_id_middleware(SimpleNamespace(headers=headers, state=SimpleNamespace()), call_next)
+    await request_id_middleware(fake_request(headers), call_next)
     return seen, response.headers[REQUEST_ID_HEADER]
 
 
@@ -53,7 +62,8 @@ def test_invalid_id_falls_back_to_uuid(invalid_request_id):
 def test_request_id_filter_outside_request():
     record = logging.makeLogRecord({})
     assert RequestIdFilter().filter(record) is True
-    assert record.request_id == "-"
+    # The filter adds the attribute, which LogRecord does not declare
+    assert getattr(record, "request_id") == "-"
 
 
 def test_request_id_filter_with_active_id(valid_request_id):
@@ -63,7 +73,8 @@ def test_request_id_filter_with_active_id(valid_request_id):
         assert RequestIdFilter().filter(record) is True
     finally:
         request_id_var.reset(token)
-    assert record.request_id == valid_request_id
+    # The filter adds the attribute, which LogRecord does not declare
+    assert getattr(record, "request_id") == valid_request_id
 
 
 @pytest.mark.asyncio
@@ -95,7 +106,7 @@ async def test_request_id_middleware_isolates_concurrent_requests():
             seen[request_id].append(request_id_var.get())
             return SimpleNamespace(headers={})
 
-        request = SimpleNamespace(headers={REQUEST_ID_HEADER: request_id}, state=SimpleNamespace())
+        request = fake_request({REQUEST_ID_HEADER: request_id})
         response = await request_id_middleware(request, call_next)
         return response.headers[REQUEST_ID_HEADER]
 

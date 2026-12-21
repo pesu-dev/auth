@@ -35,5 +35,6 @@ REQUEST_ID_RESPONSE_HEADER: dict[str, Any] = {
 class ApiDocs:
     """Represents the base API documentation class holding example requests and responses."""
 
-    request_examples: dict
-    response_examples: dict
+    # The types FastAPI's openapi_extra= and responses= take, so each passes through unchanged
+    request_examples: dict[str, Any]
+    response_examples: dict[int | str, dict[str, Any]]

@@ -68,6 +68,7 @@ def test_an_open_circuit_turns_requests_away_with_the_time_left(breaker, clock):
     assert error.message == "PESU Academy is currently unavailable. Please try again later."
     # 19.8 seconds left, rounded up
     assert _retry_after(error) == 20
+    assert error.detail is not None
     assert "user=someone" in error.detail
 
 
@@ -167,6 +168,7 @@ def test_the_check_turns_a_request_away_once_the_circuit_has_opened(breaker, clo
             check()
 
     assert _retry_after(exc_info.value) == 20
+    assert exc_info.value.detail is not None
     assert "user=waiting" in exc_info.value.detail
 
 
@@ -256,6 +258,7 @@ async def test_the_bulkhead_lets_permits_through_and_turns_the_next_away():
     assert error.status_code == 503
     assert error.message == "The server is busy. Please try again later."
     assert _retry_after(error) == BUSY_RETRY_AFTER_SECONDS
+    assert error.detail is not None
     assert "user=third" in error.detail
     assert error.__cause__ is None
     release.set()

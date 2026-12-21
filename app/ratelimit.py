@@ -21,7 +21,7 @@ import os
 import time
 from collections import OrderedDict, deque
 from contextlib import contextmanager
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, overload
 
 from app.exceptions.authentication import AuthenticationError
 from app.exceptions.limits import RateLimitError
@@ -42,6 +42,11 @@ IN_FLIGHT_RETRY_AFTER_SECONDS = 1
 PROXIED_ENVIRONMENTS = ("staging", "production")
 
 
+# With a whole-number default the setting always has a value, so the limiters can take it as an int
+@overload
+def _whole_number(name: str, raw: str | None, *, default: int, minimum: int) -> int: ...
+@overload
+def _whole_number(name: str, raw: str | None, *, default: None, minimum: int) -> int | None: ...
 def _whole_number(name: str, raw: str | None, *, default: int | None, minimum: int) -> int | None:
     """Read a setting that is a whole number.
 

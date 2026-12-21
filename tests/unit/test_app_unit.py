@@ -384,6 +384,6 @@ async def test_any_other_framework_error_gets_the_standard_shape(monkeypatch):
     response = await http_error_handler(request, HTTPException(status_code=418, detail="Teapot."))
 
     assert response.status_code == 418
-    data = json.loads(response.body)
+    data = json.loads(bytes(response.body))
     assert data["status"] is False
     assert data["message"] == "Teapot."

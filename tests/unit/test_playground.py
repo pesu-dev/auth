@@ -130,7 +130,9 @@ def test_a_failing_health_does_not_break_the_explorer():
 
 def test_every_documented_status_has_a_name():
     """A status the schema documents but the Explorer does not name is shown as a bare "Response"."""
-    names = re.search(r"const statusNames = \{(.*?)\};", PLAYGROUND_HTML, flags=re.DOTALL).group(1)
+    match = re.search(r"const statusNames = \{(.*?)\};", PLAYGROUND_HTML, flags=re.DOTALL)
+    assert match is not None
+    names = match.group(1)
     named = set(re.findall(r"^\s*(\d{3}):", names, flags=re.MULTILINE))
     with TestClient(app) as client:
         spec = client.get("/openapi.json").json()

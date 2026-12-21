@@ -1,7 +1,12 @@
+from typing import TYPE_CHECKING
+
 import pytest
 from pydantic import ValidationError
 
 from app.models.request import RequestModel
+
+if TYPE_CHECKING:
+    from app.models.profile import ProfileField
 
 
 def test_validate_username_empty_string():
@@ -32,7 +37,7 @@ def test_validate_username_with_inner_spaces_and_non_ascii():
 
 def test_validate_username_invalid_type():
     with pytest.raises(ValidationError) as exc_info:
-        RequestModel(username=123, password="testpass")
+        RequestModel.model_validate({"username": 123, "password": "testpass"})
 
     assert exc_info.value.errors()[0]["type"] == "string_type"
     assert "Input should be a valid string" in str(exc_info.value)
@@ -54,7 +59,7 @@ def test_validate_password_whitespace_only():
 
 def test_validate_password_invalid_type():
     with pytest.raises(ValidationError) as exc_info:
-        RequestModel(username="testuser", password=123)
+        RequestModel.model_validate({"username": "testuser", "password": 123})
 
     assert exc_info.value.errors()[0]["type"] == "string_type"
     assert "Input should be a valid string" in str(exc_info.value)
@@ -62,7 +67,7 @@ def test_validate_password_invalid_type():
 
 def test_validate_profile_invalid_type():
     with pytest.raises(ValidationError) as exc_info:
-        RequestModel(username="testuser", password="testpass", profile=123)
+        RequestModel.model_validate({"username": "testuser", "password": "testpass", "profile": 123})
 
     assert exc_info.value.errors()[0]["type"] == "bool_type"
     assert "Input should be a valid boolean" in str(exc_info.value)
@@ -70,7 +75,7 @@ def test_validate_profile_invalid_type():
 
 def test_validate_fields_invalid_type():
     with pytest.raises(ValidationError) as exc_info:
-        RequestModel(username="testuser", password="testpass", fields=123)
+        RequestModel.model_validate({"username": "testuser", "password": "testpass", "fields": 123})
 
     assert exc_info.value.errors()[0]["type"] == "list_type"
     assert "Input should be a valid list" in str(exc_info.value)
@@ -85,7 +90,7 @@ def test_validate_fields_empty_list():
 
 def test_validate_fields_invalid_field():
     with pytest.raises(ValidationError) as exc_info:
-        RequestModel(username="testuser", password="testpass", fields=["invalid_field"])
+        RequestModel.model_validate({"username": "testuser", "password": "testpass", "fields": ["invalid_field"]})
 
     assert exc_info.value.errors()[0]["type"] == "literal_error"
     assert "fields.0" in str(exc_info.value)
@@ -93,10 +98,8 @@ def test_validate_fields_invalid_field():
 
 def test_validate_fields_multiple_invalid_fields():
     with pytest.raises(ValidationError) as exc_info:
-        RequestModel(
-            username="testuser",
-            password="testpass",
-            fields=["invalid_field1", "invalid_field2"],
+        RequestModel.model_validate(
+            {"username": "testuser", "password": "testpass", "fields": ["invalid_field1", "invalid_field2"]},
         )
 
     assert exc_info.value.errors()[0]["type"] == "literal_error"
@@ -192,7 +195,7 @@ def test_validate_unknown_extra_key_rejected():
 def test_validate_deprecated_campus_code_in_fields_rejected():
     """Test that the old snake_case campus_code is rejected as a fields value."""
     with pytest.raises(ValidationError) as exc_info:
-        RequestModel(username="testuser", password="testpass", fields=["campus_code"])
+        RequestModel.model_validate({"username": "testuser", "password": "testpass", "fields": ["campus_code"]})
     errors = exc_info.value.errors()
     assert any(e["type"] == "literal_error" for e in errors)
     assert "fields.0" in str(exc_info.value)
@@ -251,7 +254,7 @@ def test_validate_removed_kycas_fields_rejected():
     """Test that the removed "Know Your Class and Section" field names are rejected as fields values."""
     for field in ("cycle", "department", "instituteName"):
         with pytest.raises(ValidationError) as exc_info:
-            RequestModel(username="testuser", password="testpass", fields=[field])
+            RequestModel.model_validate({"username": "testuser", "password": "testpass", "fields": [field]})
         errors = exc_info.value.errors()
         assert any(e["type"] == "literal_error" for e in errors)
         assert "fields.0" in str(exc_info.value)
@@ -273,13 +276,13 @@ def test_validate_profile_is_set_as_false():
 
 def test_validate_duplicates_are_removed():
     """Test that the duplicates of fields are removed."""
-    field_list = ["name", "email", "srn", "name", "email", "program"]
+    field_list: list[ProfileField] = ["name", "email", "srn", "name", "email", "program"]
     request_model = RequestModel(username="testuser", password="testpass", profile=True, fields=field_list)
     assert request_model.fields == ["name", "email", "srn", "program"]
 
 
 def test_validate_with_no_duplicates():
     """Test that a list with no duplicates comes back unchanged."""
-    field_list = ["name", "email", "srn", "program"]
+    field_list: list[ProfileField] = ["name", "email", "srn", "program"]
     request_model = RequestModel(username="testuser", password="testpass", profile=True, fields=field_list)
     assert request_model.fields == ["name", "email", "srn", "program"]

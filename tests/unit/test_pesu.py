@@ -122,6 +122,7 @@ async def test_any_other_login_status_is_an_upstream_error(pesu, upstream, make_
 
     assert exc_info.value.status_code == 502
     # PESU's status is for the log; the caller gets the documented message
+    assert exc_info.value.detail is not None
     assert str(status) in exc_info.value.detail
     assert exc_info.value.message == UpstreamError().message
 
@@ -366,6 +367,7 @@ async def test_an_error_envelope_from_the_dispatcher_is_a_fetch_error(
         await pesu.authenticate("user", "pass", profile=True)
 
     assert exc_info.value.status_code == 502
+    assert exc_info.value.detail is not None
     assert "error status 400" in exc_info.value.detail
     # PESU's own text is neither logged nor forwarded to the caller
     assert "Invalid request" not in exc_info.value.detail
@@ -844,6 +846,7 @@ async def test_a_redirect_is_not_followed(pesu, wire, make_response):
     with pytest.raises(UpstreamError) as exc_info:
         await pesu.authenticate("user", "pass")
 
+    assert exc_info.value.detail is not None
     assert "302" in exc_info.value.detail
     assert len(wire.requests) == 1
 

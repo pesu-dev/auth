@@ -211,7 +211,8 @@ def _restore_documented_examples(schema: dict[str, Any]) -> None:
         # A route kept out of the schema, such as a HEAD beside a GET, has no operation to restore
         if not isinstance(route, APIRoute) or not route.include_in_schema:
             continue
-        for method in route.methods:
+        # An APIRoute always has methods; the attribute is typed as optional all the same
+        for method in route.methods or ():
             responses = schema["paths"][route.path][method.lower()]["responses"]
             for code, documented in route.responses.items():
                 for media_type, content in documented.get("content", {}).items():
@@ -219,7 +220,8 @@ def _restore_documented_examples(schema: dict[str, Any]) -> None:
                     responses[str(code)]["content"][media_type].update(examples)
 
 
-app.openapi = _openapi_without_phantom_validation_errors
+# Replacing FastAPI's openapi method is the documented way to customise the schema; mypy flags any method assignment
+app.openapi = _openapi_without_phantom_validation_errors  # type: ignore[method-assign]
 
 
 app.add_route(
@@ -341,6 +343,7 @@ async def http_error_handler(request: Request, exc: HTTPException) -> JSONRespon
     JSON that is not valid UTF-8, for one -- which never reaches validation. Left alone each answers
     `{"detail": ...}`. None echoes the path or body the caller sent.
     """
+    error: PESUAcademyError
     if exc.status_code == 404:
         error = RouteNotFoundError()
     elif exc.status_code == 405:
@@ -486,7 +489,7 @@ async def authenticate(payload: RequestModel, request: Request) -> JSONResponse:
     fields = payload.fields
 
     # Authenticate the user
-    authentication_result = {"timestamp": current_time}
+    authentication_result: dict[str, Any] = {"timestamp": current_time}
     # Recorded here rather than in the middleware: the profile flag lives in the request body, and
     # reading the body in middleware would consume the downstream receive channel and pull a
     # payload containing a plaintext password into another layer. How many auth requests arrive is
@@ -524,16 +527,16 @@ async def authenticate(payload: RequestModel, request: Request) -> JSONResponse:
 
     # Validate the response
     try:
-        authentication_result = ResponseModel.model_validate(authentication_result)
-        logging.info(f"Returning auth result for user={username}: {authentication_result}")
+        response = ResponseModel.model_validate(authentication_result)
+        logging.info(f"Returning auth result for user={username}: {response}")
         # exclude_unset rather than exclude_none, so that a requested profile field with no value is
         # still returned, as null. What was never set stays out of the response: the profile when it
         # was not requested, and any profile field the caller did not ask for.
-        authentication_result = authentication_result.model_dump(by_alias=True, exclude_unset=True)
-        authentication_result["timestamp"] = current_time.isoformat()
+        content = response.model_dump(by_alias=True, exclude_unset=True)
+        content["timestamp"] = current_time.isoformat()
         return JSONResponse(
             status_code=200,
-            content=authentication_result,
+            content=content,
         )
     except ValidationError:
         logging.exception(f"Validation error on ResponseModel for user={username}.")
