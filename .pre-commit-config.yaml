@@ -43,6 +43,17 @@ repos:
         types_or: [ python, pyi ]
         require_serial: true
 
+      # mypy also runs from uv.lock. It checks the files set in pyproject.toml rather than the ones pre-commit
+      # passes, because checking one file alone would miss errors that show only across modules.
+      # --all-groups: the benchmark scripts it checks import the benchmark group's packages
+      - id: mypy
+        name: mypy
+        entry: uv run --frozen --all-groups mypy
+        language: system
+        types_or: [ python, pyi ]
+        pass_filenames: false
+        require_serial: true
+
       - id: uv-lock
         name: Check uv.lock matches pyproject.toml
         entry: uv lock --check

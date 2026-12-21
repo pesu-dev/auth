@@ -117,6 +117,10 @@ The bulkhead stays on, so with `--max-workers` above 20, a login that finds ever
   (`tests/unit/test_authenticate_flow.py`)
 - Put assertions about an exception after its `with pytest.raises(...)` block, not inside it, where
   they never run
+- `mypy` checks the code in `tests/` too, without asking for annotations. Send a deliberately invalid value
+  through a model's `model_validate({...})` rather than its constructor, whose arguments are typed; assert that an
+  optional value, such as an error's `detail`, is not `None` before looking inside it; and `cast` a stand-in to
+  the type it replaces, as `fake_request()` in `tests/unit/test_request_id.py` does
 - Every test starts with the rate limits off, `PESU_AUTH_TRUSTED_PROXIES` at `0`, and a new circuit breaker and
   bulkhead (`_fresh_limits` in `tests/conftest.py`), so one test's failed logins or upstream failures cannot affect
   the next. A test of the limits or the breaker sets up its own, as `tests/unit/test_authenticate_flow.py` does

@@ -1,4 +1,6 @@
 import asyncio
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, cast
 
 import pytest
 
@@ -22,12 +24,13 @@ from app.metrics.middleware import (
     route_label,
 )
 
+if TYPE_CHECKING:
+    from starlette.requests import Request
 
-class FakeRequest:
+
+def fake_request(scope) -> Request:
     """Only `scope` is read by the middleware, so nothing else needs to exist."""
-
-    def __init__(self, scope):
-        self.scope = scope
+    return cast("Request", SimpleNamespace(scope=scope))
 
 
 class FakeResponse:
@@ -68,7 +71,7 @@ def collector():
 
 @pytest.mark.asyncio
 async def test_a_success_is_recorded(collector):
-    await record_request_metrics(collector, FakeRequest(scope()), responding(200))
+    await record_request_metrics(collector, fake_request(scope()), responding(200))
     snapshot = collector.snapshot()
     assert snapshot.value(REQUESTS_TOTAL.name) == 1.0
     assert snapshot.value(REQUESTS_SUCCESS.name) == 1.0
@@ -81,13 +84,13 @@ async def test_a_success_is_recorded(collector):
 
 @pytest.mark.asyncio
 async def test_the_response_is_returned_unchanged(collector):
-    response = await record_request_metrics(collector, FakeRequest(scope()), responding(200))
+    response = await record_request_metrics(collector, fake_request(scope()), responding(200))
     assert response.status_code == 200
 
 
 @pytest.mark.asyncio
 async def test_a_4xx_is_counted_as_a_failure(collector):
-    await record_request_metrics(collector, FakeRequest(scope(method="POST", route="/authenticate")), responding(401))
+    await record_request_metrics(collector, fake_request(scope(method="POST", route="/authenticate")), responding(401))
     snapshot = collector.snapshot()
     assert snapshot.value(REQUESTS_FAILED.name) == 1.0
     assert snapshot.value(REQUESTS_SUCCESS.name) == 0.0
@@ -97,7 +100,7 @@ async def test_a_4xx_is_counted_as_a_failure(collector):
 @pytest.mark.asyncio
 async def test_a_redirect_is_not_counted_as_a_failure(collector):
     """/readme answers 308. A `status < 300` success test would call every readme hit a failure."""
-    await record_request_metrics(collector, FakeRequest(scope(route="/readme")), responding(308))
+    await record_request_metrics(collector, fake_request(scope(route="/readme")), responding(308))
     snapshot = collector.snapshot()
     assert snapshot.value(REQUESTS_SUCCESS.name) == 1.0
     assert snapshot.value(REQUESTS_FAILED.name) == 0.0
@@ -111,7 +114,7 @@ async def test_a_raised_exception_is_counted_and_re_raised(collector):
     ourselves or requests_total stops matching the sum of responses_total.
     """
     with pytest.raises(RuntimeError, match="boom"):
-        await record_request_metrics(collector, FakeRequest(scope()), raising(RuntimeError("boom")))
+        await record_request_metrics(collector, fake_request(scope()), raising(RuntimeError("boom")))
     snapshot = collector.snapshot()
     assert snapshot.value(REQUESTS_TOTAL.name) == 1.0
     assert snapshot.value(REQUESTS_FAILED.name) == 1.0
@@ -123,7 +126,7 @@ async def test_a_raised_exception_is_counted_and_re_raised(collector):
 async def test_an_exception_does_not_record_an_error_type(collector):
     """The no-double-count invariant: the type is the exception handlers' job, not the middleware's."""
     with pytest.raises(RuntimeError):
-        await record_request_metrics(collector, FakeRequest(scope()), raising(RuntimeError("boom")))
+        await record_request_metrics(collector, fake_request(scope()), raising(RuntimeError("boom")))
     assert list(collector.snapshot().samples(ERRORS_BY_TYPE.name)) == []
 
 
@@ -135,7 +138,7 @@ async def test_cancellation_is_not_recorded(collector):
     exceeds success + failed.
     """
     with pytest.raises(asyncio.CancelledError):
-        await record_request_metrics(collector, FakeRequest(scope()), raising(asyncio.CancelledError()))
+        await record_request_metrics(collector, fake_request(scope()), raising(asyncio.CancelledError()))
     snapshot = collector.snapshot()
     assert snapshot.value(REQUESTS_TOTAL.name) == 1.0
     assert snapshot.value(REQUESTS_SUCCESS.name) == 0.0
@@ -147,10 +150,10 @@ async def test_cancellation_is_not_recorded(collector):
 @pytest.mark.asyncio
 async def test_in_flight_returns_to_zero_on_every_path(collector):
     """Success, handled failure and raised exception must all leave the gauge where they found it."""
-    await record_request_metrics(collector, FakeRequest(scope()), responding(200))
-    await record_request_metrics(collector, FakeRequest(scope()), responding(401))
+    await record_request_metrics(collector, fake_request(scope()), responding(200))
+    await record_request_metrics(collector, fake_request(scope()), responding(401))
     with pytest.raises(RuntimeError):
-        await record_request_metrics(collector, FakeRequest(scope()), raising(RuntimeError("boom")))
+        await record_request_metrics(collector, fake_request(scope()), raising(RuntimeError("boom")))
     assert collector.snapshot().value(REQUESTS_IN_FLIGHT.name) == 0.0
 
 
@@ -160,13 +163,13 @@ async def test_in_flight_is_raised_while_a_request_is_being_served(collector):
         assert collector.snapshot().value(REQUESTS_IN_FLIGHT.name) == 1.0
         return FakeResponse(200)
 
-    await record_request_metrics(collector, FakeRequest(scope()), call_next)
+    await record_request_metrics(collector, fake_request(scope()), call_next)
     assert collector.snapshot().value(REQUESTS_IN_FLIGHT.name) == 0.0
 
 
 @pytest.mark.asyncio
 async def test_latency_is_recorded_as_a_positive_duration(collector):
-    await record_request_metrics(collector, FakeRequest(scope()), responding(200))
+    await record_request_metrics(collector, fake_request(scope()), responding(200))
     assert collector.snapshot().value(f"{REQUEST_LATENCY.name}_sum") >= 0.0
 
 

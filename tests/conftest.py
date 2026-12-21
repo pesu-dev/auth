@@ -39,14 +39,15 @@ def expected_profile():
     A variable can hold only text, and GitHub Actions reads a secret that does not exist as empty, so
     such a field needs no secret at all. A variable missing from the environment is still an error.
     """
-    profile = {}
+    profile: dict[str, str | int | None] = {}
     for field, variable in PROFILE_VARIABLES.items():
         value = os.getenv(variable)
         assert value is not None, f"{variable} environment variable not set"
         profile[field] = value or None
     for field in INTEGER_FIELDS:
-        if profile[field] is not None:
-            profile[field] = int(profile[field])
+        number = profile[field]
+        if number is not None:
+            profile[field] = int(number)
     return profile
 
 

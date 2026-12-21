@@ -1,6 +1,6 @@
 [project]
 name = "pesu-auth"
-version = "5.18.0"
+version = "5.19.0"
 description = "A simple API to authenticate PESU credentials using PESU Academy."
 readme = "README.md"
 requires-python = ">=3.14"
@@ -19,6 +19,7 @@ dependencies = [
 [dependency-groups]
 dev = [
     "hypothesis>=6.170.0",
+    "mypy>=2.5.0",
     "pre-commit>=4.6.2",
     "pytest>=9.1.1",
     "pytest-asyncio>=1.4.0",
@@ -32,8 +33,11 @@ benchmark = [
     "matplotlib>=3.11.2",
     "numpy>=2.5.3",
     "pandas>=3.0.5",
+    "pandas-stubs>=3.1.2.261202",
     "seaborn>=0.13.2",
     "tqdm>=4.70.1",
+    "types-seaborn>=0.13.2.20261217",
+    "types-tqdm>=4.70.0.20261217",
 ]
 
 [build-system]
@@ -86,6 +90,37 @@ convention = "google"
 
 [tool.ruff.lint.flake8-type-checking]
 runtime-evaluated-base-classes = ["pydantic.BaseModel"]
+
+[tool.mypy]
+files = ["app", "scripts", ".github/scripts", "tests"]
+# The oldest Python the project supports, as ruff's target-version, so every interpreter checks the code alike
+python_version = "3.14"
+strict = true
+# Without the plugin mypy misses a default passed to Field() positionally, as in Field(False, ...), and takes the
+# field for a required one
+plugins = ["pydantic.mypy"]
+# Module names come from these roots rather than from __init__.py files, which tests/ and scripts/ do not have.
+# scripts/benchmark is a root of its own because its scripts import util as a top-level module.
+explicit_package_bases = true
+mypy_path = ["$MYPY_CONFIG_FILE_DIR/scripts/benchmark", "$MYPY_CONFIG_FILE_DIR"]
+
+# Tests are left unannotated on purpose (ruff exempts them from ANN), so mypy checks their bodies without
+# asking for annotations
+[[tool.mypy.overrides]]
+module = ["tests.*"]
+disallow_untyped_defs = false
+disallow_incomplete_defs = false
+disallow_untyped_calls = false
+disallow_untyped_decorators = false
+check_untyped_defs = true
+# Off for tests, where all it reports is false: a test asserts a state, makes a call that changes it and asserts
+# the new one, but mypy keeps the first assertion's narrowing across the call; and typeshed types asyncio.gather
+# as returning a tuple, where it returns a list
+strict_equality = false
+
+[tool.pydantic-mypy]
+# Type each model's __init__ by its fields, so a wrongly typed argument is an error rather than Any
+init_typed = true
 
 [tool.ruff]
 line-length = 120

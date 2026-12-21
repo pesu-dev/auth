@@ -154,6 +154,10 @@ suite automatically before every commit.
 The following checks are enforced:
 
 - ✅ `ruff` for linting and formatting (with auto-fix), running from `uv.lock` so it is the same version as CI
+- ✅ `mypy` with the pydantic plugin, to check that the type annotations are true: strict in `app/`, `scripts/` and
+  `.github/scripts/`, and in `tests/` checking the code without asking for annotations, which tests leave out. It
+  also runs from `uv.lock`, and is configured in `pyproject.toml`'s `[tool.mypy]`; run it alone with
+  `uv run --all-groups mypy`
 - ✅ `uv-lock` to check that `uv.lock` matches `pyproject.toml`
 - ✅ `mdformat` to format Markdown files (with GFM support)
 - ✅ `end-of-file-fixer`, `trailing-whitespace`, `check-yaml`, `check-toml`, `check-added-large-files` for formatting

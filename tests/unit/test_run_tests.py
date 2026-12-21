@@ -21,7 +21,7 @@ def environment(monkeypatch, credential_variables):
 
 @pytest.fixture
 def pytest_run():
-    with patch.object(run_tests.subprocess, "run", return_value=MagicMock(returncode=0)) as run:
+    with patch.object(subprocess, "run", return_value=MagicMock(returncode=0)) as run:
         yield run
 
 

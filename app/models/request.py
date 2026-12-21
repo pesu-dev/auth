@@ -126,6 +126,8 @@ class RequestModel(BaseModel):
         Returns:
             object: The value, unchanged.
         """
+        # Always set for a field validator; ValidationInfo types it as optional because model validators share it
+        assert info.field_name is not None
         if isinstance(v, str):
             _require_valid_text(v, info.field_name.capitalize())
         return v

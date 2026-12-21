@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, ClassVar
+from typing import Any, ClassVar, cast
 
 from pydantic import (
     BaseModel,
@@ -119,6 +119,8 @@ class UpstreamDetails(UpstreamModel):
         try:
             return handler(value)
         except ValidationError:
+            # Always set for a field validator; ValidationInfo types it as optional because model validators share it
+            assert info.field_name is not None
             # The field's name only: the value is from a response full of personal data
             _note_unexpected(info, cls.pesu_name(info.field_name))
             return None
@@ -166,7 +168,8 @@ class LoginResponse(UpstreamModel):
             str | None: The token, or None if it did not validate.
         """
         try:
-            return handler(value)
+            # The handler is the field's own validation, so what it returns is a str | None
+            return cast("str | None", handler(value))
         except ValidationError:
             # Never the value: it would be a credential
             _note_unexpected(info, "accessToken")
@@ -289,10 +292,12 @@ class ProfileResponse(UpstreamModel):
         return StudentInfo.missing_fields(self.info) + StudentPhoto.missing_fields(self.photo)
 
     def student(self) -> Student:
-        """Gather the student from the blocks of the response.
+        """Gather the student from the blocks of a response that succeeded.
 
         Returns:
             Student: The student details.
         """
+        # _has_student rejects a successful response without STUDENT_INFO, and only those reach here
+        assert self.info is not None
         photo = self.photo or StudentPhoto()
         return Student(info=self.info, campus=photo.campus, gender=photo.gender)

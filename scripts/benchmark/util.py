@@ -4,6 +4,7 @@ import os
 import time
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import httpx2
 from dotenv import load_dotenv
@@ -57,7 +58,7 @@ def make_request(
     route: str = "authenticate",
     profile: bool = True,
     timeout: float = 10.0,
-) -> tuple[dict, float]:
+) -> tuple[dict[str, Any], float]:
     """Make a request to the authentication endpoint and return the response and elapsed time.
 
     Args:
