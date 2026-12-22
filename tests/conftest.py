@@ -362,8 +362,8 @@ def full_profile():
 # shape. The check logs in through PESUAcademy, records PESU's two responses in memory, reduces them to their shape
 # (each key path, with the JSON types found there) and compares that with the payloads' shape.
 #
-# Only key paths and type names leave these helpers, never a value from a response: those hold the student's photo,
-# address, marks and parents' details, and the live test's output ends up in public CI logs.
+# Only key paths, type names, statuses and error classes leave these helpers, never a value from a response: those
+# hold the student's photo, address, marks and parents' details, and the live test's output ends up in public CI logs.
 
 # Each key path in a JSON value, such as "STUDENT_INFO.SRN", with the JSON types found there. The items of a list
 # share the path "KEY[]", so their types are merged.
@@ -374,9 +374,11 @@ type Shape = dict[str, set[str]]
 # sends when there is one, and matches any type.
 NO_VALUE = frozenset({"null", "blank string"})
 
-# A key that could be data rather than a name: one holding an email address or an ID-like run of digits. PESU's keys
-# are names today, but an object keyed by a student's ID would otherwise print that ID.
-DATA_LIKE_KEY = re.compile(r"@|\d{4}")
+# The keys printed as they are: plain names, of letters, digits and underscores, with no run of four digits. Any other
+# key could be data -- an email address, or a student's name or ID -- had PESU keyed an object by it, and is printed as
+# "<key>". PESU's keys are all plain names today.
+PLAIN_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+ID_LIKE = re.compile(r"\d{4}")
 
 
 def _json_type(value: object) -> str:
@@ -401,7 +403,7 @@ def _json_type(value: object) -> str:
 def _shape(value: object) -> Shape:
     """Reduce a JSON value to every key path inside it, with the JSON types found there, and no values.
 
-    A key that could be data is listed as "<key>".
+    A key that is not a plain name is listed as "<key>" (see PLAIN_KEY).
     """
     found: Shape = {}
 
@@ -410,7 +412,7 @@ def _shape(value: object) -> Shape:
             found.setdefault(path, set()).add(_json_type(item))
         if isinstance(item, dict):
             for key, child in item.items():
-                name = "<key>" if DATA_LIKE_KEY.search(key) else key
+                name = key if PLAIN_KEY.fullmatch(key) and not ID_LIKE.search(key) else "<key>"
                 walk(child, f"{path}.{name}" if path else name)
         elif isinstance(item, list):
             for child in item:
@@ -488,31 +490,39 @@ def _notes(live: Shape, payload: Shape, read: list[str], name: str) -> list[str]
     return notes
 
 
-def _report(problems: list[str], notes: list[str], error: str | None) -> None:
-    """Print the notes, then fail on any problem, or on an error PESUAcademy raised with every field in place.
+def _report(problems: list[str], failures: list[str], notes: list[str], error: str | None) -> None:
+    """Print the notes, then fail on any problem or failure, or on an error PESUAcademy raised.
 
     Raises:
-        AssertionError: Listing the problems, by key path and type names; or naming the error's class.
+        AssertionError: Naming each problem and failure by key path, type names and status, and the class of the
+            error PESUAcademy raised. Never a value from a response, nor an error's message, which names the user.
     """
     if notes:
         print("\nDifferences from the payloads in fields the service does not read (key paths only):")
         print("\n".join(f"  {note}" for note in notes))
+    lines = []
     if problems:
-        because = f" PESUAcademy raised {error}." if error else ""
-        raise AssertionError(
-            "PESU Academy's responses no longer match the fixture payloads in tests/conftest.py, in fields the"
-            " service reads. Update the payloads to PESU's shape (never its values), and app/models/upstream.py"
-            f" if the service must read a field differently.{because}\n"
-            + "\n".join(f"  {problem}" for problem in problems)
+        lines.append(
+            "PESU Academy's responses no longer match the fixture payloads in tests/conftest.py, in fields the service"
+            " reads. Update the payloads to PESU's shape (never its values), and app/models/upstream.py if the service"
+            " must read a field differently:"
         )
+        lines += [f"  {problem}" for problem in problems]
+    if failures:
+        # Not a reason to touch the payloads: the credentials were refused, or PESU did not answer as usual
+        lines.append("Not every response could be compared:")
+        lines += [f"  {failure}" for failure in failures]
     if error is not None:
-        raise AssertionError(f"PESUAcademy raised {error}, although every field it reads is in place")
+        lines.append(f"PESUAcademy raised {error}" + ("." if lines else ", although every field it reads is in place."))
+    if lines:
+        raise AssertionError("\n".join(lines))
 
 
 def _response_shape(bodies: dict[str, tuple[int, bytes]], url: str, name: str, failures: list[str]) -> Shape | None:
     """Reduce one recorded response to its shape, or say in failures why it has none (by its status at most)."""
     if url not in bodies:
-        failures.append(f"PESU Academy was never sent the {name} request")
+        # Whether the request was never sent or went unanswered, the error PESUAcademy raised says
+        failures.append(f"PESU Academy sent no {name} response")
         return None
     status, body = bodies[url]
     if status != 200:
@@ -526,27 +536,26 @@ def _response_shape(bodies: dict[str, tuple[int, bytes]], url: str, name: str, f
         return None
 
 
-@pytest.fixture
-def check_upstream_shape(monkeypatch):
-    """Log in through PESUAcademy, and check that PESU's responses have the shape of the payloads.
+async def _live_shapes(monkeypatch, transport) -> tuple[Shape | None, Shape | None, list[str], str | None]:
+    """Log in as TEST_PRN with TEST_PASSWORD through PESUAcademy, with a profile, and reduce PESU's responses to shapes.
 
-    Call `await check_upstream_shape(username, password)`; the offline tests pass a `transport` to stand in for
-    PESU. Every client PESUAcademy creates records each response's status and body, in memory; the client is
-    otherwise the service's own, so the requests are exactly the service's, and its code closes the client.
+    The credentials and the responses never leave this function, which returns before anything is printed or
+    asserted. That matters because pytest prints the arguments of the frame a failure is raised in (and of every frame
+    with --tb=long), and the locals of every frame with --showlocals: neither may be in a frame still running then.
 
-    The responses never leave the check: they are reduced to their shapes and dropped before anything is printed or
-    asserted, so no message or traceback can show a value from them. The differences in fields the service does not
-    read are printed (`-s` shows them). The check fails, by key path and type names, if a field the models in
-    app/models/upstream.py read is missing from PESU's response or has another type than in the payloads, or if a
-    response could not be read; and, naming only the error's class, since its message names the user, if
-    PESUAcademy raised although every field is in place.
+    Returns:
+        The shapes of the login and profile responses (None for one that could not be read), why either could not be
+        read, and the class of the error PESUAcademy raised, if any.
     """
     import httpx2
 
-    from app.exceptions.base import PESUAcademyError
-    from app.models.upstream import LoginResponse, ProfileResponse
     from app.pesu import DISPATCHER_URL, LOGIN_URL, PESUAcademy
 
+    if missing := [name for name in ("TEST_PRN", "TEST_PASSWORD") if not os.getenv(name)]:
+        raise AssertionError(f"{' and '.join(missing)} not set")
+
+    # Every client PESUAcademy creates records each response's status and body, in memory. Otherwise it is the
+    # service's own client, so the requests are exactly the service's, and the service's code closes it.
     bodies: dict[str, tuple[int, bytes]] = {}
     real_client = httpx2.AsyncClient
 
@@ -555,27 +564,44 @@ def check_upstream_shape(monkeypatch):
         await response.aread()
         bodies[str(response.request.url)] = (response.status_code, response.content)
 
-    async def check(username, password, transport=None):
-        def client_factory(**options):
-            if transport is not None:
-                options["transport"] = transport
-            return real_client(event_hooks={"response": [record]}, **options)
+    def client_factory(**options):
+        if transport is not None:
+            options["transport"] = transport
+        return real_client(event_hooks={"response": [record]}, **options)
 
-        monkeypatch.setattr("app.pesu.httpx2.AsyncClient", client_factory)
-        error = None
+    monkeypatch.setattr("app.pesu.httpx2.AsyncClient", client_factory)
+    error = None
+    failures: list[str] = []
+    try:
         try:
-            await PESUAcademy().authenticate(username, password, profile=True)
-        except PESUAcademyError as e:
-            # The class only: the message names the user, and the shapes say what changed
+            # Read straight from the environment, so no variable of this frame holds a credential either
+            await PESUAcademy().authenticate(os.environ["TEST_PRN"], os.environ["TEST_PASSWORD"], profile=True)
+        except Exception as e:
+            # Any error, not only a PESUAcademyError: its traceback would run through the service's frames, whose
+            # arguments include the password, and its message can name the user. The class says enough.
             error = type(e).__name__
-        failures: list[str] = []
-        try:
-            login = _response_shape(bodies, LOGIN_URL, "login", failures)
-            profile = _response_shape(bodies, DISPATCHER_URL, "profile", failures)
-        finally:
-            bodies.clear()
+        login = _response_shape(bodies, LOGIN_URL, "login", failures)
+        profile = _response_shape(bodies, DISPATCHER_URL, "profile", failures)
+    finally:
+        bodies.clear()
+    return login, profile, failures, error
 
-        problems = failures
+
+@pytest.fixture
+def check_upstream_shape(monkeypatch):
+    """Log in through PESUAcademy as TEST_PRN, and check that PESU's responses have the shape of the payloads.
+
+    Call `await check_upstream_shape()`; the offline tests pass a `transport` to stand in for PESU. The differences in
+    fields the service does not read are printed (`-s` shows them). The check fails if a field the models in
+    app/models/upstream.py read is missing from PESU's response or has another type than in the payloads, if a
+    response could not be read, or if PESUAcademy raised. It names fields by key path and type names, responses by
+    status and errors by class: never a value, nor an error's message, which names the user.
+    """
+    from app.models.upstream import LoginResponse, ProfileResponse
+
+    async def check(transport=None):
+        login, profile, failures, error = await _live_shapes(monkeypatch, transport)
+        problems: list[str] = []
         notes: list[str] = []
         for live, payload, model, name in (
             (login, LOGIN_PAYLOAD, LoginResponse, "login"),
@@ -583,8 +609,8 @@ def check_upstream_shape(monkeypatch):
         ):
             if live is not None:
                 expected, read = _shape(payload), _read_paths(model)
-                problems = problems + _problems(live, expected, read, name)
-                notes = notes + _notes(live, expected, read, name)
-        _report(problems, notes, error)
+                problems += _problems(live, expected, read, name)
+                notes += _notes(live, expected, read, name)
+        _report(problems, failures, notes, error)
 
     return check

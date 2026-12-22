@@ -6,6 +6,7 @@ including a deliberately failing run whose every value is a marker, none of whic
 
 import json
 import re
+from pathlib import Path
 
 import httpx2
 import pytest
@@ -33,6 +34,9 @@ PROFILE_READ = [
     "STUDENT_PHOTO.gender",
 ]
 READ = [("login", path) for path in LOGIN_READ] + [("profile", path) for path in PROFILE_READ]
+# The check logs in with TEST_PRN and TEST_PASSWORD; the username is logged by design, the password never
+USERNAME = "username"
+PASSWORD = "PASSWORD-MARKER"
 
 
 def _fake_pesu(login, profile, login_status=200, profile_status=200):
@@ -76,12 +80,13 @@ def responses(login_payload, profile_payload):
 
 
 @pytest.fixture
-def check(check_upstream_shape, responses):
+def check(check_upstream_shape, responses, monkeypatch):
     """Run the shape check against a fake PESU serving `responses`."""
+    monkeypatch.setenv("TEST_PRN", USERNAME)
+    monkeypatch.setenv("TEST_PASSWORD", PASSWORD)
 
     async def run(**statuses):
-        transport = _fake_pesu(responses["login"], responses["profile"], **statuses)
-        await check_upstream_shape("username", "password", transport)
+        await check_upstream_shape(_fake_pesu(responses["login"], responses["profile"], **statuses))
 
     return run
 
@@ -184,11 +189,15 @@ async def test_every_other_difference_is_printed_without_failing(check, response
 async def test_each_json_type_is_named_and_list_items_are_merged(check, responses, capsys):
     profile = responses["profile"]
     profile["STUDENT_SEMESTERS"].append({"studentRollNo": "12", "credits": 4.5, "promoted": False})
+    profile["NEW_LIST"] = []
+    profile["NEW_NULL"] = None
 
     await check()
 
     assert capsys.readouterr().out == (
         "\nDifferences from the payloads in fields the service does not read (key paths only):\n"
+        "  profile: NEW_LIST (array) is only in PESU's response\n"
+        "  profile: NEW_NULL (null) is only in PESU's response\n"
         "  profile: STUDENT_SEMESTERS[].credits (number) is only in PESU's response\n"
         "  profile: STUDENT_SEMESTERS[].promoted (boolean) is only in PESU's response\n"
         "  profile: STUDENT_SEMESTERS[].studentRollNo is integer or string in PESU's response but integer in the"
@@ -197,8 +206,11 @@ async def test_each_json_type_is_named_and_list_items_are_merged(check, response
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("key", ["PES1201800001", "john@example.com", "2026"])
-async def test_a_key_that_could_be_data_is_masked(check, responses, capsys, key):
+@pytest.mark.parametrize(
+    "key", ["PES1201800001", "john@example.com", "2026", "JOHN DOE", "a.b", "first-name", "Ünicode", ""]
+)
+async def test_a_key_that_is_not_a_plain_name_is_masked(check, responses, capsys, key):
+    # A student's ID, email address or name, had PESU keyed an object by one
     responses["profile"][key] = {"name": "x"}
 
     await check()
@@ -206,7 +218,18 @@ async def test_a_key_that_could_be_data_is_masked(check, responses, capsys, key)
     out = capsys.readouterr().out
     assert "  profile: <key> (object) is only in PESU's response\n" in out
     assert "  profile: <key>.name (string) is only in PESU's response\n" in out
-    assert key not in out
+    if key:
+        assert key not in out
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("key", ["Sem4", "studentRollNo", "_private", "PES123", "STUDENT_INFO2"])
+async def test_a_plain_name_is_printed_as_it_is(check, responses, capsys, key):
+    responses["profile"][key] = 1
+
+    await check()
+
+    assert capsys.readouterr().out.endswith(f"  profile: {key} (integer) is only in PESU's response\n")
 
 
 @pytest.mark.asyncio
@@ -216,10 +239,12 @@ async def test_a_rejected_login_fails_with_its_status(check, responses):
     with pytest.raises(AssertionError) as error:
         await check(login_status=401)
 
-    message = str(error.value)
-    assert " PESUAcademy raised AuthenticationError.\n" in message
-    assert message.endswith(
-        "\n  PESU Academy answered the login request with status 401\n  PESU Academy was never sent the profile request"
+    # Not a reason to touch the payloads, so the message does not say so
+    assert str(error.value) == (
+        "Not every response could be compared:\n"
+        "  PESU Academy answered the login request with status 401\n"
+        "  PESU Academy sent no profile response\n"
+        "PESUAcademy raised AuthenticationError."
     )
 
 
@@ -231,9 +256,11 @@ async def test_a_changed_login_is_compared_even_though_the_profile_was_never_fet
         await check()
 
     assert str(error.value).endswith(
-        " PESUAcademy raised UpstreamError.\n"
-        "  PESU Academy was never sent the profile request\n"
-        "  login: mobileJsonObject.login is read by the models but missing from PESU's response"
+        " must read a field differently:\n"
+        "  login: mobileJsonObject.login is read by the models but missing from PESU's response\n"
+        "Not every response could be compared:\n"
+        "  PESU Academy sent no profile response\n"
+        "PESUAcademy raised UpstreamError."
     )
 
 
@@ -242,8 +269,10 @@ async def test_a_failed_profile_request_fails_with_its_status(check):
     with pytest.raises(AssertionError) as error:
         await check(profile_status=500)
 
-    assert str(error.value).endswith(
-        " PESUAcademy raised ProfileFetchError.\n  PESU Academy answered the profile request with status 500"
+    assert str(error.value) == (
+        "Not every response could be compared:\n"
+        "  PESU Academy answered the profile request with status 500\n"
+        "PESUAcademy raised ProfileFetchError."
     )
 
 
@@ -254,7 +283,9 @@ async def test_a_response_that_is_not_json_fails_without_quoting_it(check, respo
     with pytest.raises(AssertionError) as error:
         await check()
 
-    assert str(error.value).endswith("\n  PESU Academy's profile response is not JSON")
+    assert str(error.value).endswith(
+        "\n  PESU Academy's profile response is not JSON\nPESUAcademy raised ProfileParseError."
+    )
     assert "BODY" not in str(error.value)
 
 
@@ -265,7 +296,53 @@ async def test_an_error_with_every_field_in_place_still_fails(check, responses):
     with pytest.raises(AssertionError) as error:
         await check()
 
-    assert str(error.value) == "PESUAcademy raised ProfileFetchError, although every field it reads is in place"
+    assert str(error.value) == "PESUAcademy raised ProfileFetchError, although every field it reads is in place."
+
+
+@pytest.mark.asyncio
+async def test_an_unreachable_pesu_fails_naming_only_the_error(check_upstream_shape, monkeypatch):
+    def refuse(request):
+        raise httpx2.ConnectError("refused", request=request)
+
+    monkeypatch.setenv("TEST_PRN", USERNAME)
+    monkeypatch.setenv("TEST_PASSWORD", PASSWORD)
+    with pytest.raises(AssertionError) as error:
+        await check_upstream_shape(httpx2.MockTransport(refuse))
+
+    assert str(error.value) == (
+        "Not every response could be compared:\n"
+        "  PESU Academy sent no login response\n"
+        "  PESU Academy sent no profile response\n"
+        "PESUAcademy raised UpstreamError."
+    )
+
+
+@pytest.mark.asyncio
+async def test_any_error_is_named_by_its_class_only(check, monkeypatch):
+    # Not only a PESUAcademyError: the traceback of any other would run through the service's frames, whose arguments
+    # include the password
+    async def broken(*args, **kwargs):
+        raise RuntimeError(f"a message naming {PASSWORD}")
+
+    monkeypatch.setattr("app.pesu.PESUAcademy.authenticate", broken)
+    with pytest.raises(AssertionError) as error:
+        await check()
+
+    assert PASSWORD not in str(error.value)
+    assert str(error.value).endswith("PESUAcademy raised RuntimeError.")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("variable", ["TEST_PRN", "TEST_PASSWORD"])
+async def test_a_missing_credential_is_named(check_upstream_shape, responses, monkeypatch, variable):
+    monkeypatch.setenv("TEST_PRN", USERNAME)
+    monkeypatch.setenv("TEST_PASSWORD", PASSWORD)
+    monkeypatch.delenv(variable)
+
+    with pytest.raises(AssertionError) as error:
+        await check_upstream_shape(_fake_pesu(responses["login"], responses["profile"]))
+
+    assert str(error.value) == f"{variable} not set"
 
 
 def _marked(value, markers):
@@ -310,3 +387,14 @@ async def test_a_failing_run_shows_no_value_from_the_responses(check, responses,
     output = "\n".join([message, printed.out, printed.err, caplog.text])
     assert not [marker for marker in markers if marker in output]
     assert not re.search(r"MARKER\d+X|9170\d{5}|PES1201800001", output)
+    assert PASSWORD not in output
+    # pytest prints the arguments of the frame a failure is raised in, every frame's with --tb=long, and every frame's
+    # locals with --showlocals. No frame still running when the check fails may hold the password, and none of the
+    # check's own may hold a value from a response. (This test's frame holds the markers it served.)
+    frames = list(error.traceback)
+    assert [Path(entry.path).name for entry in frames][-2:] == ["conftest.py", "conftest.py"]
+    for entry in frames:
+        held = repr(entry.locals)
+        assert PASSWORD not in held
+        if Path(entry.path).name == "conftest.py":
+            assert not [marker for marker in markers if marker in held]
