@@ -1,10 +1,17 @@
+import copy
+import json
 import os
 import re
+import typing
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from dotenv import load_dotenv
 
 from app.models.request import RequestModel
+
+if TYPE_CHECKING:
+    from pydantic import BaseModel
 
 load_dotenv()
 
@@ -185,3 +192,425 @@ def over_long_username():
 def over_long_password():
     """A password one character longer than RequestModel allows."""
     return "x" * (RequestModel.MAX_PASSWORD_LENGTH + 1)
+
+
+# The fixture payloads, which the unit tests serve in place of PESU Academy and the live shape check compares PESU's
+# real responses with. Shaped like the real responses (key names and types taken from the live API, values invented, and
+# they must stay invented: never put a real response, or a value from one, here). The personal fields this service must
+# never keep or log -- photo, parents, address -- are included so tests can prove they are dropped. The IDs are where
+# PESU has been seen to put them for a student whose PRN and SRN differ: the PRN under the login's loginId,
+# STUDENT_INFO's LoginId and USER_ROLE's LoginId, the SRN under STUDENT_INFO's SRN and STUDENT_PHOTO's loginId. The
+# profile is built from STUDENT_INFO; the login response's copies of the same details are only there to prove they are
+# not used.
+LOGIN_PAYLOAD: dict[str, Any] = {
+    "mobileJsonObject": {
+        "userId": "00000000-0000-0000-0000-000000000000",
+        "userRoleId": "3",
+        "login": "SUCCESS",
+        "errorMessage": None,
+        "name": "JOHN",
+        "photo": "data:image/png;base64,LOGINPHOTOSECRET",
+        "phone": "9876543210",
+        "email": "john.doe@example.com",
+        "program": "B.Tech.",
+        "branch": "Branch:CSE",
+        "className": "Sem-4",
+        "sectionName": "Section C",
+        "loginId": "PES2202500001",
+        "departmentId": "0",
+        "usertype": "2",
+        "dateofBirth": "2005-01-01",
+    },
+    "accessToken": "ACCESS-TOKEN-SECRET",
+    "refreshToken": "REFRESH-TOKEN-SECRET",
+    "status": 200,
+    "accessTokenExpiryMinutes": 30,
+}
+
+PROFILE_PAYLOAD: dict[str, Any] = {
+    "MESSAGE": "SUCCESS_Record found Successfully",
+    "image": "",
+    "PLACEMENT_DETAILS": {},
+    "USER_ROLE": {
+        "LoginId": "PES2202500001",
+        "UserId": "00000000-0000-0000-0000-000000000000",
+        "UserTypeId": "2",
+        "UserRoleId": "3",
+    },
+    "STUDENT_PHOTO": {
+        "loginId": "PES2UG25CS001",
+        "nameAsInSSLC": "JOHN DOE",
+        "firstName": "JOHN",
+        "gender": "Male",
+        # Midnight IST on 2005-01-01, which is 2004-12-31 in UTC
+        "dateOfBirth": 1104517800000,
+        "profilePicture": "data:image/png;base64,PROFILEPHOTOSECRET",
+        "instituteName": "PES University (Electronic City)",
+    },
+    "STUDENT_INFO": {
+        "UserId": "00000000-0000-0000-0000-000000000000",
+        "LoginId": "PES2202500001",
+        "SRN": "PES2UG25CS001",
+        "FirstName": "JOHN",
+        "MiddleName": "",
+        "LastName": "DOE",
+        "NameAsInSSLC": "JOHN DOE",
+        "DateOfBirth": 1104517800000,
+        "BloodGroup": "BLOODGROUPSECRET",
+        "SSLCMarksObtained": "MARKSSECRET",
+        "Email": "john.doe@example.com",
+        "Mobile": "9876543210",
+        "FatherName": "FATHERNAMESECRET",
+        "MotherMobileNo": "1112223334",
+        "PermanentAddress": "ADDRESSSECRET",
+        "ProgramId": 1,
+        "ProgramAbbreviation": "B.Tech.",
+        "BranchId": 3,
+        "BranchAbbreviation": "CSE",
+        "Branch": "Computer Science and Engineering",
+        # The semester alone; the login response's className adds the section
+        "ClassName": "Sem-4",
+        "SectionName": "Section C",
+    },
+    # Not read: there for realism, and to prove a profile does not depend on it
+    "STUDENT_SEMESTERS": [
+        {
+            "studentId": "00000000-0000-0000-0000-000000000000",
+            "studentRollNo": 12,
+            "className": "Sem-3",
+            "batchClassOrder": 2026071499,
+        },
+        {
+            "studentId": "00000000-0000-0000-0000-000000000000",
+            "studentRollNo": 27,
+            "className": "Sem-4",
+            "batchClassOrder": 2027010199,
+        },
+        {
+            "studentId": "00000000-0000-0000-0000-000000000000",
+            "studentRollNo": 9,
+            "className": "Sem-2",
+            "batchClassOrder": 2026010199,
+        },
+    ],
+    "STUDENT_CGPA_DETAILS": [{"USN": "PES2UG25CS001", "CGPA": "CGPASECRET"}],
+}
+
+# The profile PESUAcademy builds from PROFILE_PAYLOAD; LOGIN_PAYLOAD only supplies the token for the profile call
+FULL_PROFILE: dict[str, Any] = {
+    "name": "JOHN DOE",
+    "prn": "PES2202500001",
+    "srn": "PES2UG25CS001",
+    "program": "B.Tech.",
+    "branch": "Computer Science and Engineering",
+    "semester": "Sem-4",
+    "section": "Section C",
+    "email": "john.doe@example.com",
+    "mobile": "9876543210",
+    "campusCode": 2,
+    "campus": "PES University (Electronic City)",
+    "firstName": "JOHN",
+    "middleName": None,
+    "lastName": "DOE",
+    "branchShortCode": "CSE",
+    "gender": "Male",
+    # Midnight IST on 2005-01-01; read in UTC it would be 2004-12-31
+    "dateOfBirth": "2005-01-01",
+}
+
+# Values that must never appear in a log line or an exception message
+SECRETS = (
+    "LOGINPHOTOSECRET",
+    "PROFILEPHOTOSECRET",
+    "ACCESS-TOKEN-SECRET",
+    "REFRESH-TOKEN-SECRET",
+    "FATHERNAMESECRET",
+    "ADDRESSSECRET",
+    "1112223334",
+    "MARKSSECRET",
+    "BLOODGROUPSECRET",
+    "CGPASECRET",
+)
+
+
+@pytest.fixture
+def login_payload():
+    """A successful login response body, safe to modify per test."""
+    return copy.deepcopy(LOGIN_PAYLOAD)
+
+
+@pytest.fixture
+def profile_payload():
+    """A successful profile response body, safe to modify per test."""
+    return copy.deepcopy(PROFILE_PAYLOAD)
+
+
+@pytest.fixture
+def secrets():
+    """Values from the fixture payloads that must never be logged."""
+    return SECRETS
+
+
+@pytest.fixture
+def full_profile():
+    """The profile built from the fixture payloads, safe to modify per test."""
+    return copy.deepcopy(FULL_PROFILE)
+
+
+# The live shape check (check_upstream_shape below). The unit tests serve the payloads above in place of PESU Academy,
+# and nothing else would notice if PESU renamed a key or changed a type: they would keep passing against the old
+# shape. The check logs in through PESUAcademy, records PESU's two responses in memory, reduces them to their shape
+# (each key path, with the JSON types found there) and compares that with the payloads' shape.
+#
+# Only key paths, type names, statuses and error classes leave these helpers, never a value from a response: those
+# hold the student's photo, address, marks and parents' details, and the live test's output ends up in public CI logs.
+
+# Each key path in a JSON value, such as "STUDENT_INFO.SRN", with the JSON types found there. The items of a list
+# share the path "KEY[]", so their types are merged.
+type Shape = dict[str, set[str]]
+
+# The types that mean PESU has no value for a field. The models read null and a blank string alike as no value, so a
+# field the test account has no value for (a graduated student's ClassName, for one) says nothing about the type PESU
+# sends when there is one, and matches any type.
+NO_VALUE = frozenset({"null", "blank string"})
+
+# The keys printed as they are: plain names, of letters, digits and underscores, with no run of four digits. Any other
+# key could be data -- an email address, or a student's name or ID -- had PESU keyed an object by it, and is printed as
+# "<key>". PESU's keys are all plain names today.
+PLAIN_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+ID_LIKE = re.compile(r"\d{4}")
+
+
+def _json_type(value: object) -> str:
+    """Name the JSON type of a value json.loads returned.
+
+    One of object, array, string, blank string, integer, number, boolean and null.
+    """
+    if value is None:
+        return "null"
+    # Before int: a bool is an int in Python, but true is not a number in JSON
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, int):
+        return "integer"
+    if isinstance(value, float):
+        return "number"
+    if isinstance(value, str):
+        return "string" if value.strip() else "blank string"
+    return "array" if isinstance(value, list) else "object"
+
+
+def _shape(value: object) -> Shape:
+    """Reduce a JSON value to every key path inside it, with the JSON types found there, and no values.
+
+    A key that is not a plain name is listed as "<key>" (see PLAIN_KEY).
+    """
+    found: Shape = {}
+
+    def walk(item: object, path: str) -> None:
+        if path:
+            found.setdefault(path, set()).add(_json_type(item))
+        if isinstance(item, dict):
+            for key, child in item.items():
+                name = key if PLAIN_KEY.fullmatch(key) and not ID_LIKE.search(key) else "<key>"
+                walk(child, f"{path}.{name}" if path else name)
+        elif isinstance(item, list):
+            for child in item:
+                walk(child, f"{path}[]")
+
+    walk(value, "")
+    return found
+
+
+def _read_paths(model: type[BaseModel], prefix: str = "") -> list[str]:
+    """List the key paths a response model reads, as PESU names them, walking the blocks inside it.
+
+    Worked out from the models rather than written down, so that a field added to a model is checked against PESU
+    without anyone listing it here.
+    """
+    from app.models.upstream import UpstreamModel
+
+    paths: list[str] = []
+    for name, info in model.model_fields.items():
+        path = f"{prefix}.{info.alias or name}" if prefix else info.alias or name
+        # A block is declared as its model, or as its model | None
+        candidates = typing.get_args(info.annotation) or (info.annotation,)
+        blocks = [c for c in candidates if isinstance(c, type) and issubclass(c, UpstreamModel)]
+        paths += _read_paths(blocks[0], path) if blocks else [path]
+    return paths
+
+
+def _with_value(types: set[str]) -> set[str]:
+    """A path's types that carry a value: without null, and with a blank string read as a string."""
+    return {"string" if t == "blank string" else t for t in types if t != "null"}
+
+
+def _differs(live: set[str], payload: set[str]) -> bool:
+    """Whether PESU sent a value at a path with another type than the payload has there."""
+    sent = live - NO_VALUE
+    return bool(sent) and _with_value(sent) != _with_value(payload)
+
+
+def _describe(types: set[str]) -> str:
+    """Name a path's types for a message, such as "integer or string"."""
+    return " or ".join(sorted(types))
+
+
+def _type_change(live: Shape, payload: Shape, path: str, name: str) -> str:
+    """Say that a path has another type in PESU's response than in the payload, by type names only."""
+    return f"{name}: {path} is {_describe(live[path])} in PESU's response but {_describe(payload[path])} in the payload"
+
+
+def _problems(live: Shape, payload: Shape, read: list[str], name: str) -> list[str]:
+    """List the fields the models read that PESU did not send as the payload has them, which fail the check."""
+    problems = []
+    for path in read:
+        if path not in payload:
+            problems.append(f"{name}: {path} is read by the models but missing from the payload")
+        elif path not in live:
+            problems.append(f"{name}: {path} is read by the models but missing from PESU's response")
+        elif _differs(live[path], payload[path]):
+            problems.append(_type_change(live, payload, path, name))
+    return problems
+
+
+def _notes(live: Shape, payload: Shape, read: list[str], name: str) -> list[str]:
+    """List every other difference between PESU's response and the payload, which the check reports but allows.
+
+    PESU sends many fields the service does not read; the list helps whoever updates the payloads next.
+    """
+    notes = []
+    for path in sorted((live.keys() | payload.keys()) - set(read)):
+        if path not in payload:
+            notes.append(f"{name}: {path} ({_describe(live[path])}) is only in PESU's response")
+        elif path not in live:
+            notes.append(f"{name}: {path} ({_describe(payload[path])}) is only in the payload")
+        elif _differs(live[path], payload[path]):
+            notes.append(_type_change(live, payload, path, name))
+    return notes
+
+
+def _report(problems: list[str], failures: list[str], notes: list[str], error: str | None) -> None:
+    """Print the notes, then fail on any problem or failure, or on an error PESUAcademy raised.
+
+    Raises:
+        AssertionError: Naming each problem and failure by key path, type names and status, and the class of the
+            error PESUAcademy raised. Never a value from a response, nor an error's message, which names the user.
+    """
+    if notes:
+        print("\nDifferences from the payloads in fields the service does not read (key paths only):")
+        print("\n".join(f"  {note}" for note in notes))
+    lines = []
+    if problems:
+        lines.append(
+            "PESU Academy's responses no longer match the fixture payloads in tests/conftest.py, in fields the service"
+            " reads. Update the payloads to PESU's shape (never its values), and app/models/upstream.py if the service"
+            " must read a field differently:"
+        )
+        lines += [f"  {problem}" for problem in problems]
+    if failures:
+        # Not a reason to touch the payloads: the credentials were refused, or PESU did not answer as usual
+        lines.append("Not every response could be compared:")
+        lines += [f"  {failure}" for failure in failures]
+    if error is not None:
+        lines.append(f"PESUAcademy raised {error}" + ("." if lines else ", although every field it reads is in place."))
+    if lines:
+        raise AssertionError("\n".join(lines))
+
+
+def _response_shape(bodies: dict[str, tuple[int, bytes]], url: str, name: str, failures: list[str]) -> Shape | None:
+    """Reduce one recorded response to its shape, or say in failures why it has none (by its status at most)."""
+    if url not in bodies:
+        # Whether the request was never sent or went unanswered, the error PESUAcademy raised says
+        failures.append(f"PESU Academy sent no {name} response")
+        return None
+    status, body = bodies[url]
+    if status != 200:
+        failures.append(f"PESU Academy answered the {name} request with status {status}")
+        return None
+    try:
+        return _shape(json.loads(body))
+    except ValueError:
+        # Not the error's message, which can quote the body
+        failures.append(f"PESU Academy's {name} response is not JSON")
+        return None
+
+
+async def _live_shapes(monkeypatch, transport) -> tuple[Shape | None, Shape | None, list[str], str | None]:
+    """Log in as TEST_PRN with TEST_PASSWORD through PESUAcademy, with a profile, and reduce PESU's responses to shapes.
+
+    The credentials and the responses never leave this function, which returns before anything is printed or
+    asserted. That matters because pytest prints the arguments of the frame a failure is raised in (and of every frame
+    with --tb=long), and the locals of every frame with --showlocals: neither may be in a frame still running then.
+
+    Returns:
+        The shapes of the login and profile responses (None for one that could not be read), why either could not be
+        read, and the class of the error PESUAcademy raised, if any.
+    """
+    import httpx2
+
+    from app.pesu import DISPATCHER_URL, LOGIN_URL, PESUAcademy
+
+    if missing := [name for name in ("TEST_PRN", "TEST_PASSWORD") if not os.getenv(name)]:
+        raise AssertionError(f"{' and '.join(missing)} not set")
+
+    # Every client PESUAcademy creates records each response's status and body, in memory. Otherwise it is the
+    # service's own client, so the requests are exactly the service's, and the service's code closes it.
+    bodies: dict[str, tuple[int, bytes]] = {}
+    real_client = httpx2.AsyncClient
+
+    async def record(response):
+        # An event hook sees the response before its body is read
+        await response.aread()
+        bodies[str(response.request.url)] = (response.status_code, response.content)
+
+    def client_factory(**options):
+        if transport is not None:
+            options["transport"] = transport
+        return real_client(event_hooks={"response": [record]}, **options)
+
+    monkeypatch.setattr("app.pesu.httpx2.AsyncClient", client_factory)
+    error = None
+    failures: list[str] = []
+    try:
+        try:
+            # Read straight from the environment, so no variable of this frame holds a credential either
+            await PESUAcademy().authenticate(os.environ["TEST_PRN"], os.environ["TEST_PASSWORD"], profile=True)
+        except Exception as e:
+            # Any error, not only a PESUAcademyError: its traceback would run through the service's frames, whose
+            # arguments include the password, and its message can name the user. The class says enough.
+            error = type(e).__name__
+        login = _response_shape(bodies, LOGIN_URL, "login", failures)
+        profile = _response_shape(bodies, DISPATCHER_URL, "profile", failures)
+    finally:
+        bodies.clear()
+    return login, profile, failures, error
+
+
+@pytest.fixture
+def check_upstream_shape(monkeypatch):
+    """Log in through PESUAcademy as TEST_PRN, and check that PESU's responses have the shape of the payloads.
+
+    Call `await check_upstream_shape()`; the offline tests pass a `transport` to stand in for PESU. The differences in
+    fields the service does not read are printed (`-s` shows them). The check fails if a field the models in
+    app/models/upstream.py read is missing from PESU's response or has another type than in the payloads, if a
+    response could not be read, or if PESUAcademy raised. It names fields by key path and type names, responses by
+    status and errors by class: never a value, nor an error's message, which names the user.
+    """
+    from app.models.upstream import LoginResponse, ProfileResponse
+
+    async def check(transport=None):
+        login, profile, failures, error = await _live_shapes(monkeypatch, transport)
+        problems: list[str] = []
+        notes: list[str] = []
+        for live, payload, model, name in (
+            (login, LOGIN_PAYLOAD, LoginResponse, "login"),
+            (profile, PROFILE_PAYLOAD, ProfileResponse, "profile"),
+        ):
+            if live is not None:
+                expected, read = _shape(payload), _read_paths(model)
+                problems += _problems(live, expected, read, name)
+                notes += _notes(live, expected, read, name)
+        _report(problems, failures, notes, error)
+
+    return check
