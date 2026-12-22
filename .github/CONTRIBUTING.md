@@ -53,6 +53,8 @@ your own PESU Academy credentials. How all of this works is described in [docs/d
 
 The standard workflow for contributing is as follows:
 
+1. Find an issue to work on, comment on it to ask for it, and wait until a maintainer assigns it to you (see
+   [Get Assigned to an Issue First](#-get-assigned-to-an-issue-first)).
 1. Clone the repository to your local machine with `--recurse-submodules` (see [Coding Agents](#-coding-agents)).
 1. Create a new branch for your feature or bug fix from the latest `dev`.
 1. Make your changes and commit them with clear, descriptive messages.
@@ -67,6 +69,18 @@ The standard workflow for contributing is as follows:
 > Please note that you will not be able to push directly to either the `dev` or `main` branches of the repository. All
 > PRs must be raised from your own feature branch in this repository and target the `dev` branch. CI fails PRs from a
 > fork, from `dev` or `main`, or to any branch other than `dev`. Only push to your own branches.
+
+### 🙋 Get Assigned to an Issue First
+
+Work only on an issue you are assigned to, so that two people never build the same thing. Comment on the issue to ask
+for it, and wait for a maintainer to assign it to you before you write any code. If what you want to change has no
+issue yet, open one first.
+
+Your pull request must name the issue it closes: write `Closes #123` (or `Fixes`, `Resolves`) in its description,
+once for each issue, or link the issue under **Development** in the pull request's sidebar. The **Assigned to issue**
+check asks GitHub which issues the pull request closes, and fails if it closes none, or if you are not assigned to
+every one. Once you are assigned, edit the description or re-run the check; linking an issue in the sidebar does not
+re-run it. Maintainers and bots, such as Dependabot and Copilot's cloud agent, are exempt.
 
 ## 🛠️ Development Environment Setup
 
@@ -177,7 +191,8 @@ need no bump, as they change nothing in the image.
    - Use a [Conventional Commit](https://www.conventionalcommits.org/) title, such as `feat: add X` or `fix: handle Y`
      (`feat!:` or `fix!:` for a breaking change), as the pull request template describes
    - Include a summary of your changes
-   - Link any related issues using `Closes #issue-number`
+   - Link the issue it closes using `Closes #issue-number`; you must be assigned to it (see
+     [Get Assigned to an Issue First](#-get-assigned-to-an-issue-first))
    - Add screenshots, terminal output, or examples if relevant
 
 The maintainers will review your PR, provide feedback, and may request changes. Once approved, your PR will be merged
