@@ -1,4 +1,4 @@
-"""Offline tests of live_authenticate in tests/conftest.py, through which every live test logs in, against a fake PESU.
+"""Offline tests of live_authenticate in tests/conftest.py, the live tests' way to log in, against a fake PESU Academy.
 
 pytest prints the arguments of the frame a failure is raised in, every frame's with --tb=long, and every frame's
 locals with --showlocals. A live test that failed inside the service would print the password, or the access token
@@ -15,6 +15,7 @@ import pytest
 from app.pesu import DISPATCHER_URL, LOGIN_URL
 
 USERNAME = "username"
+EMAIL = "student@example.com"
 PASSWORD = "PASSWORD-MARKER"
 TOKEN = "TOKEN-MARKER"
 
@@ -50,11 +51,18 @@ def _assert_nothing_leaks(error, capsys, caplog):
 
 
 @pytest.mark.asyncio
-async def test_a_login_returns_the_service_result(pesu, live_authenticate):
-    result = await live_authenticate("TEST_PRN")
+async def test_a_login_sends_the_named_username_and_the_test_password(
+    pesu, live_authenticate, multipart_fields, monkeypatch
+):
+    # The variable named, not always TEST_PRN: the live tests log in by email, PRN, SRN and phone number
+    monkeypatch.setenv("TEST_EMAIL", EMAIL)
+
+    result = await live_authenticate("TEST_EMAIL")
 
     assert result["status"] is True
     assert "profile" not in result
+    sent = multipart_fields(pesu.requests[0])
+    assert (sent["userName"], sent["password"]) == (EMAIL, PASSWORD)
 
 
 @pytest.mark.asyncio
@@ -124,8 +132,9 @@ async def test_a_missing_credential_is_named(pesu, live_authenticate, monkeypatc
 
 
 def test_no_functional_test_reads_a_credential_itself(repository_root):
-    # A live test that read a TEST_* variable could hand the value to the service, whose frames a failure prints
+    # A live test that read a TEST_* variable could hand the value to the service, whose frames a failure prints. Any
+    # mention of getenv or environ counts, so `from os import environ` does too.
     tests = sorted((repository_root / "tests" / "functional").glob("*.py"))
 
     assert tests
-    assert not [path.name for path in tests if re.search(r"\bos\.(getenv|environ)\b", path.read_text())]
+    assert not [path.name for path in tests if re.search(r"\b(getenv|environ)\b", path.read_text())]
