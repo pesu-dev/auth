@@ -16,6 +16,9 @@ Please provide a concise summary of the changes:
 > ℹ️ **Fixes / Related Issues**
 > Fixes: #100
 > Related: #001
+>
+> You must be assigned to every issue this PR fixes; the *Assigned to issue* check fails otherwise. See
+> [CONTRIBUTING](https://github.com/pesu-dev/auth/blob/dev/.github/CONTRIBUTING.md#-get-assigned-to-an-issue-first).
 
 ## 🧱 Type of Change
 

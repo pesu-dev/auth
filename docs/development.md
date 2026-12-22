@@ -180,6 +180,17 @@ CI runs the same hooks in the `Pre-commit hooks` job, except `pytest`, because t
 A few checks require the PR itself or Docker and cannot be run as pre-commit hooks. Here is how to run each one
 locally:
 
+- **Assigned to issue:** asks GitHub which issues the PR closes (those its description names with `Closes #N`,
+  `Fixes #N` or `Resolves #N`, and those linked under Development in its sidebar), and verifies there is at least one
+  and the PR's author is assigned to each. Maintainers (the `admin` and `maintain` roles) and bots are exempt, and
+  merge queue runs pass at once. It is its own workflow, `.github/workflows/assignment_check.yml`, so editing a
+  description re-runs only this check. To check an open PR:
+
+  ```bash
+  gh api repos/pesu-dev/auth/pulls/<number> --jq '{pull_request: ., repository: .base.repo}' > /tmp/event.json
+  GITHUB_EVENT_PATH=/tmp/event.json GITHUB_TOKEN=$(gh auth token) python3 .github/scripts/check_issue_assignment.py
+  ```
+
 - **PR source checker:** verifies the PR comes from a branch of this repository (not a fork) other than `dev` or `main`,
   and targets `dev`. There is nothing to run; just open the PR that way.
 

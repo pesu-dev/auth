@@ -1,0 +1,38 @@
+name: Assignment Check
+
+# Its own workflow, so that editing a pull request's description re-runs only this check, not all of CI
+on:
+  pull_request:
+    types:
+      - opened
+      - edited
+      - reopened
+      - synchronize
+  # A required check must report in the merge queue too; the script passes there at once
+  merge_group:
+    types:
+      - checks_requested
+
+# Reads the author's role, the issues the pull request closes and their assignees; writes nothing
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  assigned_to_issue:
+    name: Assigned to issue
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      # The script reads only the author and number from the event payload, never the untrusted title or body
+      - name: Check the author is assigned to the issues this pull request closes
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/check_issue_assignment.py
