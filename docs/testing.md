@@ -63,6 +63,19 @@ failure there after a PESU Academy release usually means their API changed rathe
 The tests that are not marked `secret_required` still call PESU Academy (with invalid credentials), so
 only `tests/unit/` runs offline.
 
+The live tests that call `PESUAcademy` log in through the `live_authenticate` fixture in `tests/conftest.py`: for
+example, `await live_authenticate("TEST_EMAIL", profile=True)` logs in as `TEST_EMAIL` with `TEST_PASSWORD` and returns
+the service's result. They never read a credential themselves, because pytest prints the arguments of the function a
+failure is raised in (every function's with `--tb=long`). A test that called `authenticate(username, password)` and
+failed inside the service would print the password, or the access token PESU had just issued. GitHub hides a secret in
+CI's logs only when it is printed exactly as stored, and the token is no secret at all. The fixture reads the variables
+itself, and if the service raises, it fails naming only the error's class, with none of the service's functions in the
+traceback. The shape test below logs in the same way. `tests/unit/test_live_authenticate.py` checks that a failing
+login shows neither a marker password nor a marker token, and fails if a file in `tests/functional/` reads an
+environment variable. The integration tests send the credentials through `TestClient`, which turns any error in the app
+into a response, so none of the app's functions are in their tracebacks either. `--showlocals` would still print each
+test's own variables, the integration tests' request bodies included: never run the live tests with it.
+
 The unit tests serve PESU Academy's responses from the fixture payloads in `tests/conftest.py`, which were written by
 hand from the live API's key names and types, with invented values. `tests/functional/test_upstream_shape_functional.py`
 keeps them honest: it logs in once through `PESUAcademy`, records PESU's login and profile responses in memory, and

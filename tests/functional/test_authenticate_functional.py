@@ -1,9 +1,10 @@
-import os
-
 import pytest
 
 from app.exceptions.authentication import AuthenticationError
 from app.pesu import PESUAcademy
+
+# The live tests log in through the live_authenticate fixture (tests/conftest.py), which reads the TEST_* credentials
+# itself: a credential held or passed here would be printed in the traceback of a failure inside the service.
 
 
 @pytest.fixture
@@ -13,13 +14,9 @@ def pesu_academy():
 
 @pytest.mark.secret_required
 @pytest.mark.asyncio
-async def test_authenticate_success_username_email(pesu_academy: PESUAcademy):
-    email = os.getenv("TEST_EMAIL")
-    password = os.getenv("TEST_PASSWORD")
-    assert email is not None, "TEST_EMAIL environment variable not set"
-    assert password is not None, "TEST_PASSWORD environment variable not set"
+async def test_authenticate_success_username_email(live_authenticate):
+    result = await live_authenticate("TEST_EMAIL", profile=False)
 
-    result = await pesu_academy.authenticate(email, password, profile=False, fields=None)
     assert result["status"] is True
     assert "Login successful" in result["message"]
     assert "profile" not in result
@@ -27,13 +24,9 @@ async def test_authenticate_success_username_email(pesu_academy: PESUAcademy):
 
 @pytest.mark.secret_required
 @pytest.mark.asyncio
-async def test_authenticate_success_username_prn(pesu_academy: PESUAcademy):
-    prn = os.getenv("TEST_PRN")
-    password = os.getenv("TEST_PASSWORD")
-    assert prn is not None, "TEST_PRN environment variable not set"
-    assert password is not None, "TEST_PASSWORD environment variable not set"
+async def test_authenticate_success_username_prn(live_authenticate):
+    result = await live_authenticate("TEST_PRN", profile=False)
 
-    result = await pesu_academy.authenticate(prn, password, profile=False, fields=None)
     assert result["status"] is True
     assert "Login successful" in result["message"]
     assert "profile" not in result
@@ -41,13 +34,9 @@ async def test_authenticate_success_username_prn(pesu_academy: PESUAcademy):
 
 @pytest.mark.secret_required
 @pytest.mark.asyncio
-async def test_authenticate_success_username_mobile(pesu_academy: PESUAcademy):
-    mobile = os.getenv("TEST_MOBILE")
-    password = os.getenv("TEST_PASSWORD")
-    assert mobile is not None, "TEST_MOBILE environment variable not set"
-    assert password is not None, "TEST_PASSWORD environment variable not set"
+async def test_authenticate_success_username_mobile(live_authenticate):
+    result = await live_authenticate("TEST_MOBILE", profile=False)
 
-    result = await pesu_academy.authenticate(mobile, password, profile=False, fields=None)
     assert result["status"] is True
     assert "Login successful" in result["message"]
     assert "profile" not in result
@@ -55,28 +44,18 @@ async def test_authenticate_success_username_mobile(pesu_academy: PESUAcademy):
 
 @pytest.mark.secret_required
 @pytest.mark.asyncio
-async def test_authenticate_success_username_srn(pesu_academy: PESUAcademy):
-    srn = os.getenv("TEST_SRN")
-    password = os.getenv("TEST_PASSWORD")
-    assert srn is not None, "TEST_SRN environment variable not set"
-    assert password is not None, "TEST_PASSWORD environment variable not set"
+async def test_authenticate_success_username_srn(live_authenticate):
+    result = await live_authenticate("TEST_SRN", profile=False)
 
-    result = await pesu_academy.authenticate(srn, password, profile=False, fields=None)
     assert result["status"] is True
     assert "profile" not in result
 
 
 @pytest.mark.secret_required
 @pytest.mark.asyncio
-async def test_authenticate_with_specific_profile_fields(
-    pesu_academy: PESUAcademy, check_live_fields, specific_profile_fields
-):
-    email = os.getenv("TEST_EMAIL")
-    password = os.getenv("TEST_PASSWORD")
-    assert email is not None, "TEST_EMAIL environment variable not set"
-    assert password is not None, "TEST_PASSWORD environment variable not set"
+async def test_authenticate_with_specific_profile_fields(live_authenticate, check_live_fields, specific_profile_fields):
     fields = specific_profile_fields
-    result = await pesu_academy.authenticate(email, password, profile=True, fields=fields)
+    result = await live_authenticate("TEST_EMAIL", profile=True, fields=fields)
 
     assert result["status"] is True
     assert "Login successful" in result["message"]
@@ -85,12 +64,8 @@ async def test_authenticate_with_specific_profile_fields(
 
 @pytest.mark.secret_required
 @pytest.mark.asyncio
-async def test_authenticate_with_all_profile_fields(pesu_academy: PESUAcademy, check_live_profile):
-    email = os.getenv("TEST_EMAIL")
-    password = os.getenv("TEST_PASSWORD")
-    assert email is not None, "TEST_EMAIL environment variable not set"
-    assert password is not None, "TEST_PASSWORD environment variable not set"
-    result = await pesu_academy.authenticate(email, password, profile=True, fields=None)
+async def test_authenticate_with_all_profile_fields(live_authenticate, check_live_profile):
+    result = await live_authenticate("TEST_EMAIL", profile=True)
 
     assert result["status"] is True
     assert "Login successful" in result["message"]
@@ -99,6 +74,7 @@ async def test_authenticate_with_all_profile_fields(pesu_academy: PESUAcademy, c
 
 @pytest.mark.asyncio
 async def test_authenticate_invalid_credentials(pesu_academy: PESUAcademy):
+    # Invented credentials, so the service's frames may hold them
     with pytest.raises(AuthenticationError) as exc_info:
         await pesu_academy.authenticate("INVALID_USER", "wrongpass", profile=True, fields=None)
 
