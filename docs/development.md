@@ -254,7 +254,9 @@ before also needs a name in `statusNames` in `app/templates/playground.html`, or
 Read it in the model for its block in `app/models/upstream.py`, return it from `PESUAcademy._build_profile`, and add it
 to `ProfileField` and `ProfileModel` in `app/models/profile.py`, whose descriptions become the Swagger docs. Add it to
 both full-profile examples in `app/docs/authenticate.py` and to the README's `ProfileObject` table, and to the fixture
-payloads and `FULL_PROFILE` in `tests/unit/conftest.py`; tests check that each lists every field, in order.
+payloads and `FULL_PROFILE` in `tests/conftest.py`, with the type PESU sends it as; tests check that each lists every
+field, in order, and the live shape test checks the payloads against PESU (see
+[testing.md](testing.md#tests-that-need-credentials)).
 
 For the live tests, give a new field a `TEST_*` variable named after it (`TEST_BRANCH_SHORT_CODE` for
 `branchShortCode`) in `.env.example` and in `PROFILE_VARIABLES` in `tests/conftest.py`, so they compare it with the test

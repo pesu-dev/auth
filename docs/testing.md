@@ -63,6 +63,26 @@ failure there after a PESU Academy release usually means their API changed rathe
 The tests that are not marked `secret_required` still call PESU Academy (with invalid credentials), so
 only `tests/unit/` runs offline.
 
+The unit tests serve PESU Academy's responses from the fixture payloads in `tests/conftest.py`, which were written by
+hand from the live API's key names and types, with invented values. `tests/functional/test_upstream_shape_functional.py`
+keeps them honest: it logs in once through `PESUAcademy`, records PESU's login and profile responses in memory, and
+compares their shape (every key path and the JSON type found there, never a value) with the payloads' shape (the
+`check_upstream_shape` fixture in `tests/conftest.py`).
+
+- **It fails** when a field the models in `app/models/upstream.py` read is missing from PESU's response, or has a
+  different type than in the payloads. The fields are worked out from the models, so a field added to a model is
+  checked without further changes. A field the test account has no value for (`null` or `""`) matches any type.
+- **It reports**, without failing, every other difference: keys only in PESU's response, keys only in the payloads,
+  and unread fields whose type differs. They are printed under the test, which `scripts/run_tests.py` and CI show
+  (`-s`).
+- **Its output is key paths and type names only.** A key that could be data (one holding `@` or four digits in a row)
+  is printed as `<key>`. Nothing is saved to disk. `tests/unit/test_upstream_shape.py` runs it against a fake PESU whose
+  every value is a marker and checks that a failing run shows none of them.
+
+When it fails, PESU has changed its API: update the payloads in `tests/conftest.py` to the new shape, and the model in
+`app/models/upstream.py` if the service must read the field differently. Copy key names and types only; never put a real
+response, or any value from one, in the payloads.
+
 In CI, pull requests come from branches of this repository, which receive the repository's secrets. So the *Test suite &
 coverage* job of the *CI Checks* workflow runs the live tests on every pull request, again in the merge queue, and on
 every push to `dev`. Dependabot's pull requests are the exception: GitHub gives the runs Dependabot triggers no

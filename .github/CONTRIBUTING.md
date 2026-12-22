@@ -120,6 +120,11 @@ How the submodule, the generated agents and Dependabot's submodule updates work 
   before you push a change to how the service talks to PESU Academy.
 - Every live test run and benchmark makes real logins to PESU Academy: run them when you need them, not in a loop, and
   never alongside each other.
+- The unit tests serve PESU Academy's responses from the invented payloads in `tests/conftest.py`, and a live test
+  (`tests/functional/test_upstream_shape_functional.py`) checks that they still have the shape of PESU's real responses.
+  If it fails, PESU changed its API: update the payloads to the shape its message names, and `app/models/upstream.py` if
+  the service must read a field differently. Copy key names and types only: never put a real response, or any value from
+  one, in the payloads.
 
 How to run the tests, the live tests and the benchmarks, and how to write tests, is in
 [docs/testing.md](../docs/testing.md). The hooks, and how to run the checks that only run in CI, are in
