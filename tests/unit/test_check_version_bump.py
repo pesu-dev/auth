@@ -17,12 +17,33 @@ def _lock(tmp_path, version):
     return path
 
 
-def _run(version_check, monkeypatch, base, head, lock):
+def _run(version_check, monkeypatch, base, head, lock, *extra):
     monkeypatch.setattr(
         "sys.argv",
-        ["check", "--base-pyproject", str(base), "--head-pyproject", str(head), "--head-lock", str(lock)],
+        ["check", "--base-pyproject", str(base), "--head-pyproject", str(head), "--head-lock", str(lock), *extra],
     )
     return version_check.main()
+
+
+def _changed(tmp_path, *paths):
+    path = tmp_path / "changed_files.txt"
+    path.write_text("".join(f"{changed}\n" for changed in paths))
+    return path
+
+
+def _run_change(version_check, tmp_path, monkeypatch, author, paths, head="4.18.0"):
+    """Run the check on a change by `author` touching `paths`, from 4.18.0 to `head`."""
+    return _run(
+        version_check,
+        monkeypatch,
+        _pyproject(tmp_path, "base.toml", "4.18.0"),
+        _pyproject(tmp_path, "head.toml", head),
+        _lock(tmp_path, head),
+        "--author",
+        author,
+        "--changed-files",
+        str(_changed(tmp_path, *paths)),
+    )
 
 
 def test_reads_the_project_version(version_check, tmp_path):
@@ -132,3 +153,93 @@ def test_a_stale_lock_fails(version_check, tmp_path, monkeypatch, capsys):
 
     assert result == 1
     assert "uv.lock says 4.18.0" in capsys.readouterr().out
+
+
+def test_reads_the_changed_files_without_blank_lines(version_check, tmp_path):
+    path = tmp_path / "changed_files.txt"
+    path.write_text(".github/dependabot.yml\n\n  app/app.py  \n")
+
+    assert version_check.read_changed_files(path) == [".github/dependabot.yml", "app/app.py"]
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        [".agents/pesudev-skills"],  # a submodule update
+        [".github/workflows/ci_checks.yml", ".github/workflows/deploy_prod.yml"],  # an Actions update
+        [".agents/pesudev-skills", ".github/agents/implementer.agent.md"],  # with the agents regenerated
+    ],
+)
+def test_a_dependabot_change_that_deploys_nothing_needs_no_bump(version_check, changed):
+    assert version_check.needs_bump("dependabot[bot]", changed) is False
+
+
+@pytest.mark.parametrize(
+    ("author", "changed"),
+    [
+        ("dependabot[bot]", ["pyproject.toml", "uv.lock"]),  # a uv update
+        ("dependabot[bot]", ["Dockerfile"]),  # a base image update
+        ("dependabot[bot]", [".github/workflows/ci_checks.yml", "app/app.py"]),  # anything deployed among them
+        ("dependabot[bot]", [".agentsx/file"]),  # a prefix, not a folder
+        ("dependabot[bot]", []),  # nothing known to have changed
+        ("dependabot[bot]", None),  # no list at all
+        ("aditeyabaral", [".github/workflows/ci_checks.yml"]),  # a person, whatever they change
+        ("dependabot", [".agents/pesudev-skills"]),  # not the bot's login
+        (None, [".agents/pesudev-skills"]),  # an author the lookup could not find
+        ("", [".agents/pesudev-skills"]),
+    ],
+)
+def test_everything_else_needs_a_bump(version_check, author, changed):
+    assert version_check.needs_bump(author, changed) is True
+
+
+def test_a_dependabot_update_that_deploys_nothing_passes_without_a_bump(version_check, tmp_path, monkeypatch, capsys):
+    result = _run_change(version_check, tmp_path, monkeypatch, "dependabot[bot]", [".agents/pesudev-skills"])
+
+    assert result == 0
+    assert "No bump needed" in capsys.readouterr().out
+
+
+def test_a_dependabot_update_that_deploys_nothing_may_still_bump(version_check, tmp_path, monkeypatch, capsys):
+    result = _run_change(version_check, tmp_path, monkeypatch, "dependabot[bot]", [".github/workflows/a.yml"], "4.19.0")
+
+    assert result == 0
+    assert "Version raised from 4.18.0 to 4.19.0 (a minor bump)" in capsys.readouterr().out
+
+
+def test_a_wrong_bump_fails_even_when_none_is_needed(version_check, tmp_path, monkeypatch, capsys):
+    result = _run_change(version_check, tmp_path, monkeypatch, "dependabot[bot]", [".github/workflows/a.yml"], "4.20.0")
+
+    assert result == 1
+    assert "must go up by exactly one step" in capsys.readouterr().out
+
+
+def test_an_exempt_update_still_needs_a_lock_in_step(version_check, tmp_path, monkeypatch, capsys):
+    result = _run(
+        version_check,
+        monkeypatch,
+        _pyproject(tmp_path, "base.toml", "4.18.0"),
+        _pyproject(tmp_path, "head.toml", "4.18.0"),
+        _lock(tmp_path, "4.17.0"),
+        "--author",
+        "dependabot[bot]",
+        "--changed-files",
+        str(_changed(tmp_path, ".agents/pesudev-skills")),
+    )
+
+    assert result == 1
+    assert "uv.lock says 4.17.0" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("author", "changed"),
+    [
+        ("dependabot[bot]", ["pyproject.toml", "uv.lock"]),
+        ("aditeyabaral", [".github/workflows/ci_checks.yml"]),
+    ],
+)
+def test_a_change_that_needs_a_bump_fails_without_one(version_check, tmp_path, monkeypatch, capsys, author, changed):
+    result = _run_change(version_check, tmp_path, monkeypatch, author, changed)
+
+    assert result == 1
+    assert "must go up by exactly one step from 4.18.0, but this PR sets it to 4.18.0" in capsys.readouterr().out

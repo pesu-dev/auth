@@ -7,6 +7,9 @@ be the next patch (MAJOR.MINOR.PATCH+1), the next minor (MAJOR.MINOR+1.0) or the
 (MAJOR+1.0.0): anything else either leaves the version where it was or skips a version that never
 reaches dev. Also checks that uv.lock records the same version, since bumping pyproject.toml without
 re-running ``uv lock`` leaves the lockfile stale.
+
+Dependabot's updates to files no image is built from, the agent skills submodule and the GitHub
+workflows, need no bump: the version identifies what is deployed, and they deploy nothing new.
 """
 
 from __future__ import annotations
@@ -22,6 +25,9 @@ LOCK_VERSION_PATTERN = re.compile(
     r'^name = "pesu-auth"\nversion = "(?P<version>[^"]+)"',
     re.MULTILINE,
 )
+DEPENDABOT = "dependabot[bot]"
+# Nothing under these goes into the image, which is built from pyproject.toml, uv.lock, README.md and app/
+UNDEPLOYED_PATHS = (".agents/", ".github/")
 
 
 def read_project_version(path: Path) -> str:
@@ -48,6 +54,37 @@ def read_lock_version(path: Path) -> str | None:
     """
     match = LOCK_VERSION_PATTERN.search(path.read_text())
     return match.group("version") if match else None
+
+
+def read_changed_files(path: Path) -> list[str]:
+    """Read the paths a change touches, one per line, as ``git diff --name-only`` writes them.
+
+    Args:
+        path (Path): Path to the list.
+
+    Returns:
+        list[str]: The changed paths, without blank lines.
+    """
+    return [line.strip() for line in path.read_text().splitlines() if line.strip()]
+
+
+def needs_bump(author: str | None, changed: list[str] | None) -> bool:
+    """Decide whether a change must raise the version.
+
+    Every change does, except Dependabot's that touch only paths no image is built from. An unknown
+    author or an unknown or empty list of paths counts as needing one, so a lookup that fails can
+    only make the check stricter.
+
+    Args:
+        author (str | None): The login of the pull request's author, if known.
+        changed (list[str] | None): The paths the change touches, if known.
+
+    Returns:
+        bool: False only for a Dependabot change that touches nothing deployed.
+    """
+    if author != DEPENDABOT or not changed:
+        return True
+    return not all(path.startswith(UNDEPLOYED_PATHS) for path in changed)
 
 
 def parse_version(version: str) -> tuple[int, int, int]:
@@ -110,6 +147,8 @@ def main() -> int:
     parser.add_argument("--head-pyproject", type=Path, required=True)
     parser.add_argument("--head-lock", type=Path, required=True)
     parser.add_argument("--base-ref", default="the base branch")
+    parser.add_argument("--author", default=None, help="Login of the pull request's author, if known.")
+    parser.add_argument("--changed-files", type=Path, default=None, help="File listing the changed paths.")
     args = parser.parse_args()
 
     base_version = read_project_version(args.base_pyproject)
@@ -120,9 +159,13 @@ def main() -> int:
     print(f"this PR's version : {head_version}")
     print(f"uv.lock version   : {lock_version}")
 
+    changed = read_changed_files(args.changed_files) if args.changed_files else None
+    exempt = not needs_bump(args.author, changed)
+
     allowed = next_versions(parse_version(base_version))
     bump = next((kind for kind, version in allowed.items() if version == parse_version(head_version)), None)
-    if bump is None:
+    # A Dependabot update that deploys nothing may leave the version alone, but any bump it makes is still checked
+    if bump is None and not (exempt and head_version == base_version):
         print(
             f"\n❌ The project version must go up by exactly one step from {base_version}, but this PR "
             f"sets it to {head_version}.\n\n"
@@ -144,6 +187,13 @@ def main() -> int:
             "   lockfile is stale and the Docker build installs a differently versioned project.",
         )
         return 1
+
+    if bump is None:
+        print(
+            f"\n✅ No bump needed: this Dependabot update touches only {' and '.join(UNDEPLOYED_PATHS)},\n"
+            f"   which no image is built from, so {base_version} still identifies what is deployed.",
+        )
+        return 0
 
     print(f"\n✅ Version raised from {base_version} to {head_version} (a {bump} bump), with uv.lock in step.")
     return 0

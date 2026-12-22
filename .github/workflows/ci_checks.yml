@@ -152,11 +152,16 @@ jobs:
       image_tag: ${{ github.event.pull_request.head.sha }}
       push: false
 
+  # Dependabot's updates that deploy nothing need no bump, on the pull request and after it merges alike, so the
+  # script decides from the pull request's author and changed files rather than from who started the run.
   version_check:
     name: Version check
     needs: [pr_source_checker]
-    if: github.actor != 'dependabot[bot]'
     runs-on: ubuntu-latest
+    # pull-requests: read finds the pull request behind a merge-queue or push run
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -164,34 +169,50 @@ jobs:
           fetch-depth: 0
 
       - name: Verify project version was bumped
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
 
-          if [ "${{ github.event_name }}" = "pull_request" ]; then
+          if [ "$EVENT_NAME" = "pull_request" ]; then
             BASE_SHA=$(jq -r '.pull_request.base.sha' "$GITHUB_EVENT_PATH")
             BASE_REF=$(jq -r '.pull_request.base.ref' "$GITHUB_EVENT_PATH")
-          elif [ "${{ github.event_name }}" = "merge_group" ]; then
+            AUTHOR=$(jq -r '.pull_request.user.login' "$GITHUB_EVENT_PATH")
+          elif [ "$EVENT_NAME" = "merge_group" ]; then
             BASE_SHA=$(jq -r '.merge_group.base_sha' "$GITHUB_EVENT_PATH")
             BASE_REF=$(jq -r '.merge_group.base_ref' "$GITHUB_EVENT_PATH")
-          elif [ "${{ github.event_name }}" = "push" ]; then
+            # The queue names its branch after the pull request: gh-readonly-queue/dev/pr-<number>-<sha>
+            PR_NUMBER=$(jq -r '.merge_group.head_ref' "$GITHUB_EVENT_PATH" | sed -nE 's#^refs/heads/gh-readonly-queue/.+/pr-([0-9]+)-[0-9a-f]+$#\1#p')
+            AUTHOR=""
+            if [ -n "$PR_NUMBER" ]; then
+              AUTHOR=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq '.user.login')
+            fi
+          elif [ "$EVENT_NAME" = "push" ]; then
             BASE_SHA=$(jq -r '.before // empty' "$GITHUB_EVENT_PATH")
             if [ -z "$BASE_SHA" ] || [ "$BASE_SHA" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "${BASE_SHA}:pyproject.toml" 2>/dev/null; then
               BASE_SHA=$(git rev-parse HEAD~1)
             fi
-            BASE_REF="${{ github.ref_name }}"
+            BASE_REF="$REF_NAME"
+            # The merged pull request this commit came from; a push without one needs a bump
+            AUTHOR=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/pulls" --jq '[.[] | select(.merged_at != null)][0].user.login // ""')
           else
-            echo "Non-version-checked event: ${{ github.event_name }}"
+            echo "Non-version-checked event: $EVENT_NAME"
             exit 0
           fi
 
-          echo "Comparing against $BASE_REF ($BASE_SHA)..."
+          echo "Comparing against $BASE_REF ($BASE_SHA), for a change by ${AUTHOR:-an unknown author}..."
           git show "$BASE_SHA:pyproject.toml" > /tmp/base_pyproject.toml
           git show "$BASE_SHA:uv.lock" > /tmp/base_uv.lock
+          git diff --name-only "$BASE_SHA" HEAD > /tmp/changed_files.txt
           python3 .github/scripts/check_version_bump.py \
             --base-pyproject /tmp/base_pyproject.toml \
             --head-pyproject pyproject.toml \
             --head-lock uv.lock \
-            --base-ref "$BASE_REF"
+            --base-ref "$BASE_REF" \
+            --author "$AUTHOR" \
+            --changed-files /tmp/changed_files.txt
 
   container_checks:
     name: Container security & smoke test
