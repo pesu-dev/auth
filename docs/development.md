@@ -135,10 +135,12 @@ uv run python scripts/sync_agents.py
 ```
 
 Dependabot's submodule pull requests cannot do that themselves. If one fails `sync-agents`, a
-maintainer can push the regenerated agents and a version bump to Dependabot's branch (the Version
-check skips only the runs Dependabot itself triggers, so it checks that push), or anyone can open a
-pull request from a new branch that bumps the submodule to the same commit and regenerates the
-agents (with the usual version bump); Dependabot then closes its own.
+maintainer can push the regenerated agents to Dependabot's branch, or anyone can open a pull request
+from a new branch that bumps the submodule to the same commit and regenerates the agents (with the
+usual version bump); Dependabot then closes its own.
+
+Dependabot's submodule pull requests need no version bump, even with regenerated agents pushed to
+them: they change only `.agents/` and `.github/`, which no image is built from.
 
 To hand an issue to Copilot's cloud agent, assign it here: the agent opens its pull request from a
 `copilot/` branch of this repository, which is a pull request like any other. A maintainer may need
@@ -181,7 +183,10 @@ locally:
 - **PR source checker:** verifies the PR comes from a branch of this repository (not a fork) other than `dev` or `main`,
   and targets `dev`. There is nothing to run; just open the PR that way.
 
-- **Version check:** verifies the version in `pyproject.toml` was bumped relative to `dev`:
+- **Version check:** verifies the version in `pyproject.toml` was bumped relative to `dev`, unless the change is a
+  Dependabot pull request that touches only `.agents/` and `.github/` (see [Coding agents](#coding-agents)). It
+  finds the pull request's author and changed files on every run, so this also holds in the merge queue and on the
+  push to `dev` after the merge. To run it for your own pull request:
 
   ```bash
   git fetch origin

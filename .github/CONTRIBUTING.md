@@ -159,7 +159,8 @@ new version is one of:
 | major | `5.0.0`      | A backwards-incompatible API or schema change                                                                                                             |
 
 The *Version check* in CI fails on anything else: an unchanged version, a skipped one such as `4.20.0`, or one that
-does not reset the numbers to its right, such as `4.19.1`.
+does not reset the numbers to its right, such as `4.19.1`. Only Dependabot's updates to the agent skills submodule
+need no bump, as they change nothing in the image.
 
 ### 📤 Push and Open a Pull Request
 
