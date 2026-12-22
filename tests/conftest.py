@@ -13,6 +13,8 @@ from app.models.request import RequestModel
 if TYPE_CHECKING:
     from pydantic import BaseModel
 
+    from app.models.profile import ProfileField
+
 load_dotenv()
 
 PROFILE_VARIABLES = {
@@ -180,6 +182,61 @@ def check_live_profile(expected_profile, check_live_fields):
         assert ok, "prn and srn name different campuses"
 
     return check
+
+
+async def _authenticate_live(
+    username_variable: str, profile: bool, fields: list[ProfileField] | None
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Log in through PESUAcademy as the TEST_* account, with the username in `username_variable`.
+
+    This is the only place the live tests hand a real credential to the service. pytest prints the arguments of the
+    frame a failure is raised in (and of every frame with --tb=long), and the locals of every frame with --showlocals.
+    A failure inside the service would then print the password, from PESUAcademy's login, or the access token PESU
+    just issued, from its profile request; CI masks the password only when it is printed exactly as stored, and never
+    the token. So this function takes the variable's name rather than its value, reads the credentials straight from
+    the environment, and returns any error as its class name: the exception, and with it the service's frames, is gone
+    once the except block ends, before anything fails.
+
+    Returns:
+        The service's result, or None if it raised, and the class of the error it raised, if any.
+
+    Raises:
+        AssertionError: If the username variable or TEST_PASSWORD is not set.
+    """
+    from app.pesu import PESUAcademy
+
+    if missing := [name for name in (username_variable, "TEST_PASSWORD") if not os.getenv(name)]:
+        raise AssertionError(f"{' and '.join(missing)} not set")
+    try:
+        result = await PESUAcademy().authenticate(
+            os.environ[username_variable], os.environ["TEST_PASSWORD"], profile=profile, fields=fields
+        )
+    except Exception as e:
+        # Any error, not only a PESUAcademyError: its traceback runs through the service's frames either way. Its
+        # message is left out too, since a PESUAcademyError's names the user.
+        return None, type(e).__name__
+    return result, None
+
+
+@pytest.fixture
+def live_authenticate():
+    """Log in to PESU Academy as the TEST_* account, without a credential in any frame a failure could print.
+
+    Call `await live_authenticate("TEST_EMAIL", profile=True, fields=[...])` with the name of the variable that holds
+    the username; TEST_PASSWORD is the password. It returns the result of PESUAcademy.authenticate. If the service
+    raises, the test fails naming only the error's class (see _authenticate_live for why), with no frame of the service
+    in its traceback.
+    """
+
+    async def login(username_variable, *, profile=False, fields=None):
+        result, error = await _authenticate_live(username_variable, profile, fields)
+        # Raised here, after _authenticate_live has returned, rather than in its except block: an error raised while
+        # another is handled carries the first as its context, and pytest prints that one's traceback too
+        if error is not None:
+            raise AssertionError(f"PESUAcademy raised {error}")
+        return result
+
+    return login
 
 
 @pytest.fixture
@@ -539,20 +596,19 @@ def _response_shape(bodies: dict[str, tuple[int, bytes]], url: str, name: str, f
 async def _live_shapes(monkeypatch, transport) -> tuple[Shape | None, Shape | None, list[str], str | None]:
     """Log in as TEST_PRN with TEST_PASSWORD through PESUAcademy, with a profile, and reduce PESU's responses to shapes.
 
-    The credentials and the responses never leave this function, which returns before anything is printed or
-    asserted. That matters because pytest prints the arguments of the frame a failure is raised in (and of every frame
-    with --tb=long), and the locals of every frame with --showlocals: neither may be in a frame still running then.
+    The login goes through _authenticate_live, so no credential is in a frame that pytest could print. The responses
+    never leave this function, which returns before anything is printed or asserted, for the same reason.
 
     Returns:
         The shapes of the login and profile responses (None for one that could not be read), why either could not be
         read, and the class of the error PESUAcademy raised, if any.
+
+    Raises:
+        AssertionError: If TEST_PRN or TEST_PASSWORD is not set.
     """
     import httpx2
 
-    from app.pesu import DISPATCHER_URL, LOGIN_URL, PESUAcademy
-
-    if missing := [name for name in ("TEST_PRN", "TEST_PASSWORD") if not os.getenv(name)]:
-        raise AssertionError(f"{' and '.join(missing)} not set")
+    from app.pesu import DISPATCHER_URL, LOGIN_URL
 
     # Every client PESUAcademy creates records each response's status and body, in memory. Otherwise it is the
     # service's own client, so the requests are exactly the service's, and the service's code closes it.
@@ -570,16 +626,10 @@ async def _live_shapes(monkeypatch, transport) -> tuple[Shape | None, Shape | No
         return real_client(event_hooks={"response": [record]}, **options)
 
     monkeypatch.setattr("app.pesu.httpx2.AsyncClient", client_factory)
-    error = None
     failures: list[str] = []
     try:
-        try:
-            # Read straight from the environment, so no variable of this frame holds a credential either
-            await PESUAcademy().authenticate(os.environ["TEST_PRN"], os.environ["TEST_PASSWORD"], profile=True)
-        except Exception as e:
-            # Any error, not only a PESUAcademyError: its traceback would run through the service's frames, whose
-            # arguments include the password, and its message can name the user. The class says enough.
-            error = type(e).__name__
+        # Only the error's class comes back: the shapes are compared, and the error reported, either way
+        _, error = await _authenticate_live("TEST_PRN", True, None)
         login = _response_shape(bodies, LOGIN_URL, "login", failures)
         profile = _response_shape(bodies, DISPATCHER_URL, "profile", failures)
     finally:

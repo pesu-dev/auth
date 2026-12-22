@@ -60,6 +60,17 @@ Academy: run them when you need them, not in a loop.
 
 The live tests compare the profile PESU Academy returns with the `TEST_*` values field by field, so a
 failure there after a PESU Academy release usually means their API changed rather than our code.
+
+The live tests log in through the `live_authenticate` fixture in `tests/conftest.py`: for example,
+`await live_authenticate("TEST_EMAIL", profile=True)` logs in as `TEST_EMAIL` with `TEST_PASSWORD` and returns the
+service's result. A test never reads a credential itself, because pytest prints the arguments of the function a failure
+is raised in (every function's with `--tb=long`, and their local variables with `--showlocals`). A test that called
+`authenticate(username, password)` and failed inside the service would print the password, or the access token PESU
+had just issued. GitHub hides a secret in CI's logs only when it is printed exactly as stored, and the token is no
+secret at all. The fixture reads the variables itself, and if the service raises, it fails naming only the error's
+class, with none of the service's functions in the traceback. The shape test below logs in the same way, and
+`tests/unit/test_live_authenticate.py` checks that a failing login shows neither a marker password nor a marker token.
+A unit test there also fails if a file in `tests/functional/` reads an environment variable.
 The tests that are not marked `secret_required` still call PESU Academy (with invalid credentials), so
 only `tests/unit/` runs offline.
 
