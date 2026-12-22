@@ -8,8 +8,9 @@ be the next patch (MAJOR.MINOR.PATCH+1), the next minor (MAJOR.MINOR+1.0) or the
 reaches dev. Also checks that uv.lock records the same version, since bumping pyproject.toml without
 re-running ``uv lock`` leaves the lockfile stale.
 
-Dependabot's updates to files no image is built from, the agent skills submodule and the GitHub
-workflows, need no bump: the version identifies what is deployed, and they deploy nothing new.
+Dependabot's updates that touch only files no image is built from, the agent skills submodule in
+.agents/ and the Copilot agents generated from it in .github/, need no bump: the version identifies
+what is deployed, and they deploy nothing new.
 """
 
 from __future__ import annotations

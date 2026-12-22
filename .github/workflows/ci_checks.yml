@@ -184,10 +184,11 @@ jobs:
             BASE_SHA=$(jq -r '.merge_group.base_sha' "$GITHUB_EVENT_PATH")
             BASE_REF=$(jq -r '.merge_group.base_ref' "$GITHUB_EVENT_PATH")
             # The queue names its branch after the pull request: gh-readonly-queue/dev/pr-<number>-<sha>
-            PR_NUMBER=$(jq -r '.merge_group.head_ref' "$GITHUB_EVENT_PATH" | sed -nE 's#^refs/heads/gh-readonly-queue/.+/pr-([0-9]+)-[0-9a-f]+$#\1#p')
+            PR_NUMBER=$(jq -r '.merge_group.head_ref' "$GITHUB_EVENT_PATH" | sed -nE 's#^(refs/heads/)?gh-readonly-queue/.+/pr-([0-9]+)-[0-9a-f]+$#\2#p')
             AUTHOR=""
             if [ -n "$PR_NUMBER" ]; then
-              AUTHOR=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq '.user.login')
+              # A failed lookup leaves the author unknown, which only means a bump is required
+              AUTHOR=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq '.user.login') || AUTHOR=""
             fi
           elif [ "$EVENT_NAME" = "push" ]; then
             BASE_SHA=$(jq -r '.before // empty' "$GITHUB_EVENT_PATH")
@@ -195,8 +196,12 @@ jobs:
               BASE_SHA=$(git rev-parse HEAD~1)
             fi
             BASE_REF="$REF_NAME"
-            # The merged pull request this commit came from; a push without one needs a bump
-            AUTHOR=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/pulls" --jq '[.[] | select(.merged_at != null)][0].user.login // ""')
+            # The merged pull request this commit came from. A push without one, or a failed lookup, leaves the
+            # author unknown, which only means a bump is required.
+            AUTHOR=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/pulls" --jq '[.[] | select(.merged_at != null)][0].user.login // ""') || AUTHOR=""
+            if [ -z "$AUTHOR" ]; then
+              echo "::notice::No merged pull request found for ${GITHUB_SHA}; a version bump is required."
+            fi
           else
             echo "Non-version-checked event: $EVENT_NAME"
             exit 0

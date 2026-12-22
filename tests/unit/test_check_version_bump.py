@@ -166,7 +166,7 @@ def test_reads_the_changed_files_without_blank_lines(version_check, tmp_path):
     "changed",
     [
         [".agents/pesudev-skills"],  # a submodule update
-        [".github/workflows/ci_checks.yml", ".github/workflows/deploy_prod.yml"],  # an Actions update
+        [".github/workflows/ci_checks.yml", ".github/workflows/deploy_prod.yml"],  # a workflow change
         [".agents/pesudev-skills", ".github/agents/implementer.agent.md"],  # with the agents regenerated
     ],
 )
