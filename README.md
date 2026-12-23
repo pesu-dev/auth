@@ -327,10 +327,12 @@ headers and no body, for monitors that check that way.
 
 #### Response Object
 
+A `200` has these fields. An error has the body described in [Errors](#errors) instead.
+
 | **Field**     | **Type**   | **Description**                                                                |
 | ------------- | ---------- | ------------------------------------------------------------------------------ |
-| `status`      | `boolean`  | `true` if healthy, `false` if there was an error                               |
-| `message`     | `str`      | "ok" if healthy, error message otherwise                                       |
+| `status`      | `boolean`  | Always `true`                                                                  |
+| `message`     | `str`      | Always "ok"                                                                    |
 | `timestamp`   | `datetime` | A timezone offset timestamp indicating the time of the health check            |
 | `version`     | `str`      | The version of pesu-auth that is running                                       |
 | `environment` | `str`      | The deployment this instance runs as: `development`, `staging` or `production` |

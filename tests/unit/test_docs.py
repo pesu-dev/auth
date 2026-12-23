@@ -12,13 +12,12 @@ def docs(repository_root):
     return repository_root / "docs"
 
 
-def test_the_architecture_doc_lists_every_error_with_its_status_and_code(docs, exception_classes, make_error):
+def test_the_architecture_doc_lists_every_error_with_its_status_and_code(docs, exception_class, make_error):
     """The error table is written by hand, so a new exception class, or a changed status, needs a row."""
     table = (docs / "architecture.md").read_text()
-    for error in exception_classes:
-        status = make_error(error).status_code
-        row = rf"^\| `{error.__name__}` +\| `{status}` +\| `{error.code}` +\|"
-        assert re.search(row, table, flags=re.MULTILINE), error.__name__
+    status = make_error(exception_class).status_code
+    row = rf"^\| `{exception_class.__name__}` +\| `{status}` +\| `{exception_class.code}` +\|"
+    assert re.search(row, table, flags=re.MULTILINE)
 
 
 def test_the_architecture_doc_lists_the_codes_without_a_class(docs, classless_error_codes):

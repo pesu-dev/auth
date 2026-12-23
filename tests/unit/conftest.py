@@ -288,6 +288,12 @@ def exception_classes():
     return list(_subclasses(PESUAcademyError))
 
 
+@pytest.fixture(params=list(_subclasses(PESUAcademyError)), ids=lambda error: error.__name__)
+def exception_class(request):
+    """Each exception class the API can render, one per test."""
+    return request.param
+
+
 @pytest.fixture
 def make_error():
     """Build an instance of an exception class, with a placeholder for each argument it requires."""

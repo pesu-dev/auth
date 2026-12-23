@@ -187,6 +187,22 @@ def test_every_documented_error_uses_the_error_model(schema):
                 assert is_error_model == (int(code) >= 400), f"{verb} {path} {code}"
 
 
+def test_every_documented_error_example_has_the_code_callers_get(schema, error_codes, make_error):
+    """Callers copy codes from the examples, so an example must not show another error's code."""
+    codes = {(make_error(error).status_code, make_error(error).message): code for error, code in error_codes.items()}
+    codes[500, "Internal Server Error. Please try again later."] = "INTERNAL_ERROR"
+    for path, verb, operation in _operations(schema):
+        for status, response in operation["responses"].items():
+            if int(status) < 400:
+                continue
+            content = response["content"]["application/json"]
+            named = [example["value"] for example in content.get("examples", {}).values()]
+            for example in named or [content["example"]]:
+                # Only a validation error's message is not fixed: it names what was wrong
+                expected = codes.get((int(status), example["message"]), "VALIDATION_ERROR")
+                assert example["code"] == expected, f"{verb} {path} {status}: {example['message']}"
+
+
 def test_the_code_is_an_open_string_whose_description_lists_every_code(schema):
     """An enum would make a client generated from the schema reject a code added later."""
     code = schema["components"]["schemas"]["ErrorResponseModel"]["properties"]["code"]
