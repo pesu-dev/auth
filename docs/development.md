@@ -96,7 +96,8 @@ This repository is set up for coding agents (Codex, Claude Code, Copilot, Cursor
 others). Their instructions, skills and roles come from
 [pesu-dev/skills](https://github.com/pesu-dev/skills), mounted as a git submodule at
 `.agents/pesudev-skills`. `AGENTS.md` and `.agents/skills` are links into it: the two provider-neutral
-locations agents read.
+locations agents read. `.claude/skills` links to `.agents/skills` as well, because Claude Code reads `AGENTS.md`
+but loads skills from `.claude/skills`, not `.agents/skills`.
 
 Clone with the submodule, or the links point at nothing and agents see no instructions:
 
@@ -120,7 +121,7 @@ second rename.
 On Windows, turn on Developer Mode and run `git config --global core.symlinks true` before cloning,
 so the links are checked out as links.
 
-Do not edit `AGENTS.md` or `.agents/` here: open a pull request against
+Do not edit `AGENTS.md`, `.agents/` or `.claude/skills` here: open a pull request against
 pesu-dev/skills instead. Dependabot opens a pull request here to update the submodule when that
 repository changes.
 
