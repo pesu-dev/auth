@@ -401,6 +401,7 @@ def upstream():
 
 @pytest.fixture
 def collector():
+    """A collector on a frozen clock, so uptime and start time are deterministic."""
     return MetricsCollector(clock=lambda: 1000.0)
 
 

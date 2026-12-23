@@ -13,19 +13,8 @@ from app.metrics.collector import (
     UPSTREAM_LATENCY,
     UPSTREAM_REQUESTS,
     UPSTREAM_RESPONSES,
-    MetricsCollector,
 )
 from app.pesu import PESUAcademy, _close_client_quietly
-
-
-@pytest.fixture
-def collector():
-    return MetricsCollector(clock=lambda: 1000.0)
-
-
-@pytest.fixture
-def pesu(collector):
-    return PESUAcademy(collector)
 
 
 @pytest.mark.asyncio

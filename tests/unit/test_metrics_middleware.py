@@ -14,7 +14,6 @@ from app.metrics.collector import (
     RESPONSES_BY_STATUS,
     ROUTE_LATENCY,
     ROUTE_REQUESTS,
-    MetricsCollector,
 )
 from app.metrics.middleware import (
     OTHER_METHOD,
@@ -62,11 +61,6 @@ def raising(exc):
         raise exc
 
     return call_next
-
-
-@pytest.fixture
-def collector():
-    return MetricsCollector(clock=lambda: 1000.0)
 
 
 @pytest.mark.asyncio

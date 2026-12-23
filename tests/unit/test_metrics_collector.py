@@ -16,12 +16,6 @@ from app.metrics.collector import (
 )
 
 
-@pytest.fixture
-def collector():
-    """A collector on a frozen clock, so uptime and start time are deterministic."""
-    return MetricsCollector(clock=lambda: 1000.0)
-
-
 def test_unlabelled_families_are_seeded_at_zero(collector):
     """A fresh process must expose its unlabelled series, or rate() reads their first use as a spike."""
     snapshot = collector.snapshot()
