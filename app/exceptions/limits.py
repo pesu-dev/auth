@@ -5,7 +5,7 @@ Each carries a Retry-After header saying how long to wait. All errors inherit fr
 
 import math
 
-from app.exceptions.base import PESUAcademyError
+from app.exceptions.base import ErrorCode, PESUAcademyError
 
 
 def _retry_after_header(seconds: float) -> dict[str, str]:
@@ -23,6 +23,8 @@ def _retry_after_header(seconds: float) -> dict[str, str]:
 
 class RateLimitError(PESUAcademyError):
     """Raised when a client, or the failed logins for a username, have reached their rate limit."""
+
+    code: ErrorCode = "RATE_LIMITED"
 
     def __init__(
         self,
@@ -48,6 +50,8 @@ class UpstreamUnavailableError(PESUAcademyError):
     No call is made. Its subclass ProfileUnavailableError is the same for the profile call's breaker.
     """
 
+    code: ErrorCode = "UPSTREAM_UNAVAILABLE"
+
     def __init__(
         self,
         message: str = "PESU Academy is currently unavailable. Please try again later.",
@@ -72,6 +76,8 @@ class ProfileUnavailableError(UpstreamUnavailableError):
     login without the profile is still let through, and the message says so.
     """
 
+    code: ErrorCode = "PROFILE_UNAVAILABLE"
+
     def __init__(
         self,
         message: str = (
@@ -93,6 +99,8 @@ class ProfileUnavailableError(UpstreamUnavailableError):
 
 class ServerBusyError(PESUAcademyError):
     """Raised when too many logins are already talking to PESU Academy for another to start in time."""
+
+    code: ErrorCode = "SERVER_BUSY"
 
     def __init__(
         self,

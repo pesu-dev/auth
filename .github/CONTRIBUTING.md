@@ -247,9 +247,9 @@ To keep the codebase clean and maintainable, please follow these conventions:
   them (`uv run --all-groups mypy`, also a pre-commit hook). Fix a type error rather than silencing it; when a
   `# type: ignore` is truly needed, name the error code, as in `# type: ignore[method-assign]`, and say why in a
   comment
-- Report a failure by raising a `PESUAcademyError` subclass. Its `message` is what the caller receives, so keep it
-  to the fixed text the API documents; put the specifics, such as the username or what PESU Academy answered, in
-  `detail=`, which only the log sees
+- Report a failure by raising a `PESUAcademyError` subclass. Its `code` is what callers branch on, so never rename or
+  reuse one. Its `message` is what the caller receives, so keep it to the fixed text the API documents; put the
+  specifics, such as the username or what PESU Academy answered, in `detail=`, which only the log sees
 
 ### 📝 Docstrings & Comments
 

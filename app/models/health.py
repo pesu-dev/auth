@@ -12,7 +12,7 @@ Environment = Literal["development", "staging", "production"]
 
 
 class HealthModel(BaseModel):
-    """The body of a successful /health response. An error from /health is a ResponseModel, like every other error."""
+    """The body of a successful /health response. An error from /health is an ErrorResponseModel."""
 
     model_config = ConfigDict(strict=True, alias_generator=to_camel, populate_by_name=True)
 

@@ -25,7 +25,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Red
 from fastapi.routing import APIRoute
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator
+    from collections.abc import AsyncGenerator, Mapping
 
     from fastapi.responses import Response
     from starlette.middleware.base import RequestResponseEndpoint
@@ -42,7 +42,7 @@ from app.docs import (
     metrics_docs,
     readme_docs,
 )
-from app.exceptions.base import PESUAcademyError
+from app.exceptions.base import ErrorCode, PESUAcademyError
 from app.exceptions.limits import RateLimitError
 from app.exceptions.request import MethodNotAllowedError, RequestBodyParseError, RouteNotFoundError
 from app.metrics.auth import require_metrics_token
@@ -164,11 +164,11 @@ def _openapi_without_phantom_validation_errors() -> dict[str, Any]:
     FastAPI documents a 422 carrying its own `HTTPValidationError` body on every route whose
     parameters can fail validation. This API never returns that: `validation_exception_handler`
     turns every `RequestValidationError` into a **400** with the same
-    `{status, message, timestamp}` body as every other error. Leaving the 422 in Swagger would
+    `{status, code, message, timestamp}` body as every other error. Leaving the 422 in Swagger would
     document a response that cannot occur, in a shape this API never emits.
 
     Only the auto-generated ones are removed. `/authenticate` genuinely returns a 422 for a profile
-    response it cannot parse and documents it with `ResponseModel`, so it is matched on its schema and kept.
+    response it cannot parse and documents it with `ErrorResponseModel`, so it is matched on its schema and kept.
 
     The documented response examples are also put back as written: FastAPI drops every null from the
     schema, examples included, which would show a profile field with no value as absent, not null.
@@ -261,6 +261,35 @@ async def request_id_middleware_http(request: Request, call_next: RequestRespons
     return await request_id_middleware(request, call_next)
 
 
+def _error_response(
+    status_code: int,
+    code: ErrorCode,
+    message: str,
+    headers: Mapping[str, str] | None = None,
+) -> JSONResponse:
+    """Build the body every error has, which is documented as ErrorResponseModel.
+
+    Args:
+        status_code (int): The HTTP status of the response.
+        code (ErrorCode): The machine-readable code callers branch on.
+        message (str): What the caller is told.
+        headers (Mapping[str, str] | None): Extra response headers, if any.
+
+    Returns:
+        JSONResponse: The response.
+    """
+    return JSONResponse(
+        status_code=status_code,
+        content={
+            "status": False,
+            "code": code,
+            "message": message,
+            "timestamp": datetime.datetime.now(IST).isoformat(),
+        },
+        headers=headers,
+    )
+
+
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
     """Handler for request validation errors."""
@@ -280,14 +309,7 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
     # A malformed request is the caller's mistake, not a server fault, so no stack trace
     logging.warning(f"Request data could not be validated: {safe_errors}")
     message = "; ".join([f"{'.'.join(str(loc) for loc in e['loc'])}: {e['msg']}" for e in errors])
-    return JSONResponse(
-        status_code=400,
-        content={
-            "status": False,
-            "message": f"Could not validate request data - {message}",
-            "timestamp": datetime.datetime.now(IST).isoformat(),
-        },
-    )
+    return _error_response(400, "VALIDATION_ERROR", f"Could not validate request data - {message}")
 
 
 @app.exception_handler(PESUAcademyError)
@@ -303,15 +325,7 @@ async def pesu_exception_handler(request: Request, exc: PESUAcademyError) -> JSO
         logging.warning(f"{type(exc).__name__}: {exc.detail or exc.message}")
     else:
         logging.exception(f"{type(exc).__name__}: {exc.detail or exc.message}")
-    return JSONResponse(
-        status_code=exc.status_code,
-        content={
-            "status": False,
-            "message": exc.message,
-            "timestamp": datetime.datetime.now(IST).isoformat(),
-        },
-        headers=exc.headers,
-    )
+    return _error_response(exc.status_code, exc.code, exc.message, exc.headers)
 
 
 def _allowed_methods(request: Request) -> str:
@@ -351,8 +365,14 @@ async def http_error_handler(request: Request, exc: HTTPException) -> JSONRespon
     elif exc.status_code == 400:
         error = RequestBodyParseError()
     else:
-        # Nothing raises any other status today. One that appears still gets the standard shape.
-        error = PESUAcademyError(message=str(exc.detail), status_code=exc.status_code, headers=exc.headers)
+        # Nothing raises any other status today. One that appears still gets the standard shape,
+        # with a code of its own: INTERNAL_ERROR would be wrong for a 4xx.
+        error = PESUAcademyError(
+            message=str(exc.detail),
+            status_code=exc.status_code,
+            headers=exc.headers,
+            code="HTTP_ERROR",
+        )
     return await pesu_exception_handler(request, error)
 
 
@@ -369,15 +389,7 @@ async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONR
         request_id_var.reset(token)
     headers = _security_headers(request)
     headers[REQUEST_ID_HEADER] = request_id
-    return JSONResponse(
-        status_code=500,
-        content={
-            "status": False,
-            "message": "Internal Server Error. Please try again later.",
-            "timestamp": datetime.datetime.now(IST).isoformat(),
-        },
-        headers=headers,
-    )
+    return _error_response(500, "INTERNAL_ERROR", "Internal Server Error. Please try again later.", headers)
 
 
 # FastAPI's GET routes do not answer HEAD, which uptime monitors often use. A separate HEAD route, kept out

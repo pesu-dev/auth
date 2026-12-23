@@ -42,31 +42,33 @@ A call to `/authenticate` goes through these steps:
 1. The client is closed, and the slot given back, whether the request succeeded or not.
 1. The route returns the result as a `ResponseModel`, and the security headers are added to the response.
 
-Every failure is raised as an exception and turned into the same `{status, message, timestamp}` body by an exception
-handler, so no route builds an error response itself.
+Every failure is raised as an exception and turned into the same `{status, code, message, timestamp}` body by an
+exception handler, so no route builds an error response itself.
 
 ## Errors
 
-Each failure the API reports is a subclass of `PESUAcademyError`, which carries its status code and the fixed message
-the caller sees. The specifics, such as the username or what PESU Academy answered, go in `detail`, which only the log
-sees.
+Each failure the API reports is a subclass of `PESUAcademyError`, which carries its status code, and the code and
+fixed message the caller sees. Callers branch on the code, so one is never renamed or reused, only added; they are all
+in `ErrorCode` in `app/exceptions/base.py`. The specifics, such as the username or what PESU Academy answered, go in
+`detail`, which only the log sees.
 
-| Exception                   | Status | When                                                              |
-| --------------------------- | ------ | ----------------------------------------------------------------- |
-| `RequestValidationError`    | `400`  | The request body or query failed validation (raised by FastAPI)   |
-| `RequestBodyParseError`     | `400`  | The body could not be read at all, such as JSON that is not UTF-8 |
-| `AuthenticationError`       | `401`  | PESU Academy rejected the credentials                             |
-| `MetricsAuthorizationError` | `401`  | `METRICS_TOKEN` is set and the request did not carry it           |
-| `RouteNotFoundError`        | `404`  | No route serves the path                                          |
-| `MethodNotAllowedError`     | `405`  | The path is not served for the method                             |
-| `ProfileParseError`         | `422`  | The profile response could not be parsed, so PESU's API changed   |
-| `RateLimitError`            | `429`  | The client or the username is over its rate limit                 |
-| `UpstreamError`             | `502`  | The login failed: PESU Academy was unreachable or answered oddly  |
-| `ProfileFetchError`         | `502`  | The profile fetch failed, or PESU Academy declined to serve it    |
-| `UpstreamUnavailableError`  | `503`  | The login's circuit breaker is open, or its trial is running      |
-| `ProfileUnavailableError`   | `503`  | The profile call's breaker is open, or its trial is running       |
-| `ServerBusyError`           | `503`  | No slot in the bulkhead freed up in time                          |
-| anything else               | `500`  | An unexpected failure, rendered by the catch-all handler          |
+| Exception                   | Status  | Code                       | When                                                              |
+| --------------------------- | ------- | -------------------------- | ----------------------------------------------------------------- |
+| `RequestValidationError`    | `400`   | `VALIDATION_ERROR`         | The request body or query failed validation (raised by FastAPI)   |
+| `RequestBodyParseError`     | `400`   | `REQUEST_BODY_PARSE_ERROR` | The body could not be read at all, such as JSON that is not UTF-8 |
+| `AuthenticationError`       | `401`   | `INVALID_CREDENTIALS`      | PESU Academy rejected the credentials                             |
+| `MetricsAuthorizationError` | `401`   | `METRICS_TOKEN_INVALID`    | `METRICS_TOKEN` is set and the request did not carry it           |
+| `RouteNotFoundError`        | `404`   | `ROUTE_NOT_FOUND`          | No route serves the path                                          |
+| `MethodNotAllowedError`     | `405`   | `METHOD_NOT_ALLOWED`       | The path is not served for the method                             |
+| `ProfileParseError`         | `422`   | `PROFILE_PARSE_ERROR`      | The profile response could not be parsed, so PESU's API changed   |
+| `RateLimitError`            | `429`   | `RATE_LIMITED`             | The client or the username is over its rate limit                 |
+| `UpstreamError`             | `502`   | `UPSTREAM_ERROR`           | The login failed: PESU Academy was unreachable or answered oddly  |
+| `ProfileFetchError`         | `502`   | `PROFILE_FETCH_ERROR`      | The profile fetch failed, or PESU Academy declined to serve it    |
+| `UpstreamUnavailableError`  | `503`   | `UPSTREAM_UNAVAILABLE`     | The login's circuit breaker is open, or its trial is running      |
+| `ProfileUnavailableError`   | `503`   | `PROFILE_UNAVAILABLE`      | The profile call's breaker is open, or its trial is running       |
+| `ServerBusyError`           | `503`   | `SERVER_BUSY`              | No slot in the bulkhead freed up in time                          |
+| any other `HTTPException`   | its own | `HTTP_ERROR`               | Any other error the framework raises itself; none is today        |
+| anything else               | `500`   | `INTERNAL_ERROR`           | An unexpected failure, rendered by the catch-all handler          |
 
 ## Calls to PESU Academy
 

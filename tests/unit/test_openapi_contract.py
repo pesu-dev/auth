@@ -227,10 +227,10 @@ def test_an_unknown_path_gets_the_standard_404(method, segment, page_client):
 
 
 def _assert_standard_error(response, status):
-    """Check that a response is an error in this API's {status, message, timestamp} shape."""
+    """Check that a response is an error in this API's {status, code, message, timestamp} shape."""
     assert response.status_code == status
     body = response.json()
-    assert sorted(body) == ["message", "status", "timestamp"]
+    assert sorted(body) == ["code", "message", "status", "timestamp"]
     assert body["status"] is False
 
 

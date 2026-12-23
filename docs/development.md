@@ -242,12 +242,14 @@ changes. Add the route to the endpoint table and its own section in the README t
 ## Adding an error type
 
 Subclass `PESUAcademyError` in `app/exceptions/`, with the status code and a fixed message as defaults, and raise it
-with the specifics in `detail=`. The existing handler renders it and counts it in `errors_total` under its class name.
-Document the response in the route's `app/docs/` module and in the README's response table, and add it to the error
-table in [architecture.md](architecture.md) and the `errors_total` row in [metrics.md](metrics.md). If it sets a header,
-as `Retry-After` on a `429` or `503`, document the header in the response's `headers` too. A status no route answered
-before also needs a name in `statusNames` in `app/templates/playground.html`, or the Explorer labels it only
-"Response".
+with the specifics in `detail=`. Give it a `code` of its own, added to `ErrorCode` in `app/exceptions/base.py`, to the
+README's [Errors](../README.md#errors) table and to `ERROR_CODES` in `tests/unit/conftest.py`. Choose it with care:
+callers branch on it, so it can never be renamed or reused. The existing handler renders it and counts it in
+`errors_total` under its class name. Document the response in the route's `app/docs/` module and in the README's
+response table, and add it to the error table in [architecture.md](architecture.md) and the `errors_total` row in
+[metrics.md](metrics.md). If it sets a header, as `Retry-After` on a `429` or `503`, document the header in the
+response's `headers` too. A status no route answered before also needs a name in `statusNames` in
+`app/templates/playground.html`, or the Explorer labels it only "Response".
 
 ## Adding a profile field
 

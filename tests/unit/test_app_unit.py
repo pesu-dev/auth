@@ -274,7 +274,7 @@ def test_validation_error_never_logs_submitted_values(client, caplog):
 def test_an_unreadable_body_is_a_400_in_the_standard_shape(client, monkeypatch, caplog):
     """A JSON body that is not even UTF-8 never reaches validation; FastAPI rejects it first.
 
-    It must still answer in this API's `{status, message, timestamp}` shape, be counted, and never
+    It must still answer in this API's `{status, code, message, timestamp}` shape, be counted, and never
     echo the bytes it could not read: they could hold a password.
     """
     from app.metrics.collector import ERRORS_BY_TYPE, VALIDATION_ERRORS, MetricsCollector
@@ -292,7 +292,7 @@ def test_an_unreadable_body_is_a_400_in_the_standard_shape(client, monkeypatch, 
 
     assert response.status_code == 400
     data = response.json()
-    assert sorted(data) == ["message", "status", "timestamp"]
+    assert sorted(data) == ["code", "message", "status", "timestamp"]
     assert data["status"] is False
     assert data["message"] == "Could not parse request body."
     assert secret.decode() not in caplog.text
@@ -313,7 +313,7 @@ def test_an_unknown_route_is_a_404_in_the_standard_shape(client, monkeypatch, ca
 
     assert response.status_code == 404
     data = response.json()
-    assert sorted(data) == ["message", "status", "timestamp"]
+    assert sorted(data) == ["code", "message", "status", "timestamp"]
     assert data["status"] is False
     assert data["message"] == "No route matches this path."
     # The path is the caller's, so it is neither echoed nor logged by us
@@ -343,7 +343,7 @@ def test_an_unsupported_method_is_a_405_in_the_standard_shape(client, monkeypatc
     # Every method the path is served for, HEAD included, not only the first route's
     assert response.headers["allow"] == allow
     data = response.json()
-    assert sorted(data) == ["message", "status", "timestamp"]
+    assert sorted(data) == ["code", "message", "status", "timestamp"]
     assert data["message"] == "This method is not allowed on this path."
     assert collector.snapshot().value(ERRORS_BY_TYPE.name, type="MethodNotAllowedError") == 1.0
 

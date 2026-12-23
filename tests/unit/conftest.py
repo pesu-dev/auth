@@ -1,6 +1,7 @@
 """Shared constants and fixtures for the unit tests."""
 
 import importlib.util
+import inspect
 import sys
 from datetime import timedelta
 from pathlib import Path
@@ -14,7 +15,12 @@ from schemathesis.specs.openapi.checks import (
     status_code_conformance,
 )
 
-from app.models import HealthModel, MetricsModel, ResponseModel
+from app.exceptions.authentication import AuthenticationError, ProfileFetchError, ProfileParseError, UpstreamError
+from app.exceptions.base import PESUAcademyError
+from app.exceptions.limits import ProfileUnavailableError, RateLimitError, ServerBusyError, UpstreamUnavailableError
+from app.exceptions.metrics import MetricsAuthorizationError
+from app.exceptions.request import MethodNotAllowedError, RequestBodyParseError, RouteNotFoundError
+from app.models import ErrorResponseModel, HealthModel, MetricsModel, ResponseModel
 from app.pesu import DISPATCHER_URL, LOGIN_URL
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
@@ -27,7 +33,29 @@ IST_OFFSET = timedelta(hours=5, minutes=30)
 CREDENTIAL_VARIABLES = ("TEST_EMAIL", "TEST_PRN", "TEST_SRN", "TEST_MOBILE", "TEST_PASSWORD")
 METRICS_TOKEN = "test-metrics-token"
 # The models the OpenAPI docs refer to by name
-DOCUMENTED_MODELS = {"HealthModel": HealthModel, "MetricsModel": MetricsModel, "ResponseModel": ResponseModel}
+DOCUMENTED_MODELS = {
+    "ErrorResponseModel": ErrorResponseModel,
+    "HealthModel": HealthModel,
+    "MetricsModel": MetricsModel,
+    "ResponseModel": ResponseModel,
+}
+# The code of each exception class. Callers branch on these, so an entry is only ever added, never changed
+ERROR_CODES = {
+    RequestBodyParseError: "REQUEST_BODY_PARSE_ERROR",
+    AuthenticationError: "INVALID_CREDENTIALS",
+    MetricsAuthorizationError: "METRICS_TOKEN_INVALID",
+    RouteNotFoundError: "ROUTE_NOT_FOUND",
+    MethodNotAllowedError: "METHOD_NOT_ALLOWED",
+    ProfileParseError: "PROFILE_PARSE_ERROR",
+    RateLimitError: "RATE_LIMITED",
+    UpstreamError: "UPSTREAM_ERROR",
+    ProfileFetchError: "PROFILE_FETCH_ERROR",
+    UpstreamUnavailableError: "UPSTREAM_UNAVAILABLE",
+    ProfileUnavailableError: "PROFILE_UNAVAILABLE",
+    ServerBusyError: "SERVER_BUSY",
+}
+# The codes no exception class of ours has: failed validation, our own bugs, and any other framework error
+CLASSLESS_ERROR_CODES = ("VALIDATION_ERROR", "INTERNAL_ERROR", "HTTP_ERROR")
 # Login responses' accessToken values that give no token: None stands for the key being absent
 UNUSABLE_TOKENS = {"missing": None, "object": {"token": "x"}, "list": ["x"]}
 # The values PESU_AUTH_ENVIRONMENT may take, and ones the app must refuse to start with
@@ -235,6 +263,43 @@ def clock():
 @pytest.fixture
 def documented_models():
     return DOCUMENTED_MODELS
+
+
+@pytest.fixture
+def error_codes():
+    return ERROR_CODES
+
+
+@pytest.fixture
+def classless_error_codes():
+    return CLASSLESS_ERROR_CODES
+
+
+def _subclasses(cls):
+    for subclass in cls.__subclasses__():
+        yield subclass
+        yield from _subclasses(subclass)
+
+
+@pytest.fixture
+def exception_classes():
+    """Every exception class the API can render."""
+    return list(_subclasses(PESUAcademyError))
+
+
+@pytest.fixture
+def make_error():
+    """Build an instance of an exception class, with a placeholder for each argument it requires."""
+
+    def make(error):
+        arguments = {
+            name: 1 if parameter.annotation in (int, float) else ""
+            for name, parameter in inspect.signature(error).parameters.items()
+            if parameter.default is parameter.empty
+        }
+        return error(**arguments)
+
+    return make
 
 
 @pytest.fixture

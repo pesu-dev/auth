@@ -1,7 +1,7 @@
 """Custom docs for the /authenticate PESUAuth endpoint."""
 
 from app.docs.base import ApiDocs
-from app.models import ResponseModel
+from app.models import ErrorResponseModel, ResponseModel
 
 CACHE_CONTROL_HEADER = {
     "Cache-Control": {
@@ -166,10 +166,10 @@ authenticate_docs = ApiDocs(
                 "over-long or invalid username or password, a value of the wrong type, an unknown key, an unknown "
                 "profile field, an empty fields list, or fields without profile set to true. The message names each "
                 "field that failed and why. A body that cannot be read at all, such as JSON that is not valid UTF-8, "
-                "gets a fixed message instead."
+                "gets a fixed message and a code of its own instead."
             ),
             "headers": CACHE_CONTROL_HEADER,
-            "model": ResponseModel,
+            "model": ErrorResponseModel,
             "content": {
                 "application/json": {
                     "examples": {
@@ -177,6 +177,7 @@ authenticate_docs = ApiDocs(
                             "summary": "Missing password",
                             "value": {
                                 "status": False,
+                                "code": "VALIDATION_ERROR",
                                 "message": "Could not validate request data - body.password: Field required",
                                 "timestamp": "2024-07-28T22:30:10.103368+05:30",
                             },
@@ -185,6 +186,7 @@ authenticate_docs = ApiDocs(
                             "summary": "Body that cannot be read",
                             "value": {
                                 "status": False,
+                                "code": "REQUEST_BODY_PARSE_ERROR",
                                 "message": "Could not parse request body.",
                                 "timestamp": "2024-07-28T22:30:10.103368+05:30",
                             },
@@ -193,6 +195,7 @@ authenticate_docs = ApiDocs(
                             "summary": "Empty username",
                             "value": {
                                 "status": False,
+                                "code": "VALIDATION_ERROR",
                                 "message": (
                                     "Could not validate request data - body.username: Value error, Username cannot "
                                     "be empty."
@@ -204,6 +207,7 @@ authenticate_docs = ApiDocs(
                             "summary": "Line break or other invisible character in the username",
                             "value": {
                                 "status": False,
+                                "code": "VALIDATION_ERROR",
                                 "message": (
                                     "Could not validate request data - body.username: Value error, Username can "
                                     "only contain visible characters."
@@ -215,6 +219,7 @@ authenticate_docs = ApiDocs(
                             "summary": "Unknown key in the request body",
                             "value": {
                                 "status": False,
+                                "code": "VALIDATION_ERROR",
                                 "message": (
                                     "Could not validate request data - body.extra: Extra inputs are not permitted"
                                 ),
@@ -225,6 +230,7 @@ authenticate_docs = ApiDocs(
                             "summary": "Unknown profile field",
                             "value": {
                                 "status": False,
+                                "code": "VALIDATION_ERROR",
                                 "message": (
                                     "Could not validate request data - body.fields.0: Input should be 'name', "
                                     "'prn', 'srn', 'program', 'branch', 'semester', 'section', 'email', 'mobile', "
@@ -238,6 +244,7 @@ authenticate_docs = ApiDocs(
                             "summary": "Fields without profile set to true",
                             "value": {
                                 "status": False,
+                                "code": "VALIDATION_ERROR",
                                 "message": (
                                     "Could not validate request data - body.fields: Value error, Fields can only be "
                                     "requested when profile is true."
@@ -249,6 +256,7 @@ authenticate_docs = ApiDocs(
                             "summary": "Username too long",
                             "value": {
                                 "status": False,
+                                "code": "VALIDATION_ERROR",
                                 "message": (
                                     "Could not validate request data - body.username: "
                                     "String should have at most 96 characters"
@@ -260,6 +268,7 @@ authenticate_docs = ApiDocs(
                             "summary": "Password too long",
                             "value": {
                                 "status": False,
+                                "code": "VALIDATION_ERROR",
                                 "message": (
                                     "Could not validate request data - body.password: "
                                     "String should have at most 128 characters"
@@ -276,11 +285,12 @@ authenticate_docs = ApiDocs(
                 "Unauthorized - PESU Academy rejected the credentials: a wrong password, or a user that does not exist."
             ),
             "headers": CACHE_CONTROL_HEADER,
-            "model": ResponseModel,
+            "model": ErrorResponseModel,
             "content": {
                 "application/json": {
                     "example": {
                         "status": False,
+                        "code": "INVALID_CREDENTIALS",
                         "message": "Invalid username or password, or user does not exist.",
                         "timestamp": "2024-07-28T22:30:10.103368+05:30",
                     }
@@ -293,11 +303,12 @@ authenticate_docs = ApiDocs(
                 "without any STUDENT_INFO, which means their API changed. Only when the profile was requested."
             ),
             "headers": CACHE_CONTROL_HEADER,
-            "model": ResponseModel,
+            "model": ErrorResponseModel,
             "content": {
                 "application/json": {
                     "example": {
                         "status": False,
+                        "code": "PROFILE_PARSE_ERROR",
                         "message": "Failed to parse the profile response from PESU Academy.",
                         "timestamp": "2024-07-28T22:30:10.103368+05:30",
                     }
@@ -312,11 +323,12 @@ authenticate_docs = ApiDocs(
                 "too. Retry-After says how many seconds to wait."
             ),
             "headers": {**CACHE_CONTROL_HEADER, **RETRY_AFTER_HEADER},
-            "model": ResponseModel,
+            "model": ErrorResponseModel,
             "content": {
                 "application/json": {
                     "example": {
                         "status": False,
+                        "code": "RATE_LIMITED",
                         "message": "Too many requests. Please try again later.",
                         "timestamp": "2024-07-28T22:30:10.103368+05:30",
                     }
@@ -326,11 +338,12 @@ authenticate_docs = ApiDocs(
         500: {
             "description": "Internal Server Error",
             "headers": CACHE_CONTROL_HEADER,
-            "model": ResponseModel,
+            "model": ErrorResponseModel,
             "content": {
                 "application/json": {
                     "example": {
                         "status": False,
+                        "code": "INTERNAL_ERROR",
                         "message": "Internal Server Error. Please try again later.",
                         "timestamp": "2024-07-28T22:30:10.103368+05:30",
                     }
@@ -343,7 +356,7 @@ authenticate_docs = ApiDocs(
                 "unexpectedly, or declined to serve the profile."
             ),
             "headers": CACHE_CONTROL_HEADER,
-            "model": ResponseModel,
+            "model": ErrorResponseModel,
             "content": {
                 "application/json": {
                     "examples": {
@@ -351,6 +364,7 @@ authenticate_docs = ApiDocs(
                             "summary": "Login could not be completed",
                             "value": {
                                 "status": False,
+                                "code": "UPSTREAM_ERROR",
                                 "message": "PESU Academy could not be reached or returned an unexpected response.",
                                 "timestamp": "2024-07-28T22:30:10.103368+05:30",
                             },
@@ -363,6 +377,7 @@ authenticate_docs = ApiDocs(
                             ),
                             "value": {
                                 "status": False,
+                                "code": "PROFILE_FETCH_ERROR",
                                 "message": "Failed to fetch the student profile from PESU Academy.",
                                 "timestamp": "2024-07-28T22:30:10.103368+05:30",
                             },
@@ -379,7 +394,7 @@ authenticate_docs = ApiDocs(
                 "wait."
             ),
             "headers": {**CACHE_CONTROL_HEADER, **RETRY_AFTER_HEADER},
-            "model": ResponseModel,
+            "model": ErrorResponseModel,
             "content": {
                 "application/json": {
                     "examples": {
@@ -391,6 +406,7 @@ authenticate_docs = ApiDocs(
                             ),
                             "value": {
                                 "status": False,
+                                "code": "UPSTREAM_UNAVAILABLE",
                                 "message": "PESU Academy is currently unavailable. Please try again later.",
                                 "timestamp": "2024-07-28T22:30:10.103368+05:30",
                             },
@@ -404,6 +420,7 @@ authenticate_docs = ApiDocs(
                             ),
                             "value": {
                                 "status": False,
+                                "code": "PROFILE_UNAVAILABLE",
                                 "message": (
                                     "PESU Academy cannot return profiles right now. Please try again later, or log in "
                                     "without the profile."
@@ -415,6 +432,7 @@ authenticate_docs = ApiDocs(
                             "summary": "Too many logins in progress",
                             "value": {
                                 "status": False,
+                                "code": "SERVER_BUSY",
                                 "message": "The server is busy. Please try again later.",
                                 "timestamp": "2024-07-28T22:30:10.103368+05:30",
                             },

@@ -70,7 +70,7 @@ def test_the_rejection_is_shaped_like_every_other_error(protected):
     """A 401 here must not be Starlette's {"detail": ...}, which is what HTTPBasic would produce."""
     response = protected.get("/metrics")
     body = response.json()
-    assert set(body) == {"status", "message", "timestamp"}
+    assert set(body) == {"status", "code", "message", "timestamp"}
     assert body["status"] is False
     assert body["message"] == "Invalid or missing metrics token."
 

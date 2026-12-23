@@ -1,16 +1,10 @@
-import inspect
 import re
+from typing import get_args
 
 import pytest
 
 from app.app import _build_arg_parser
-from app.exceptions.base import PESUAcademyError
-
-
-def _subclasses(cls):
-    for subclass in cls.__subclasses__():
-        yield subclass
-        yield from _subclasses(subclass)
+from app.exceptions.base import ErrorCode
 
 
 @pytest.fixture
@@ -18,18 +12,32 @@ def docs(repository_root):
     return repository_root / "docs"
 
 
-@pytest.mark.parametrize("error", list(_subclasses(PESUAcademyError)), ids=lambda error: error.__name__)
-def test_the_architecture_doc_lists_every_error_with_its_status(docs, error):
+def test_the_architecture_doc_lists_every_error_with_its_status_and_code(docs, exception_classes, make_error):
     """The error table is written by hand, so a new exception class, or a changed status, needs a row."""
     table = (docs / "architecture.md").read_text()
-    # Every subclass sets its status in __init__; the ones that need an argument get a placeholder of its type
-    arguments = {
-        name: 1 if parameter.annotation in (int, float) else ""
-        for name, parameter in inspect.signature(error).parameters.items()
-        if parameter.default is parameter.empty
-    }
-    status = error(**arguments).status_code
-    assert re.search(rf"^\| `{error.__name__}` +\| `{status}` +\|", table, flags=re.MULTILINE), error.__name__
+    for error in exception_classes:
+        status = make_error(error).status_code
+        row = rf"^\| `{error.__name__}` +\| `{status}` +\| `{error.code}` +\|"
+        assert re.search(row, table, flags=re.MULTILINE), error.__name__
+
+
+def test_the_architecture_doc_lists_the_codes_without_a_class(docs, classless_error_codes):
+    table = (docs / "architecture.md").read_text()
+    for code in classless_error_codes:
+        assert re.search(rf"^\| .+ \| `{code}` +\|", table, flags=re.MULTILINE), code
+
+
+def test_the_readme_lists_every_error_code_with_its_status(repository_root, exception_classes, make_error):
+    """The README's table is the contract callers branch on, so it has every code and nothing else."""
+    section = (repository_root / "README.md").read_text().split("\n### Errors\n", 1)[1].split("\n### ", 1)[0]
+    rows = re.findall(r"^\| `([A-Z_]+)` +\| (?:`(\d+)`|any other) +\|", section, flags=re.MULTILINE)
+
+    assert sorted(code for code, _ in rows) == sorted(get_args(ErrorCode))
+    documented = dict(rows)
+    assert documented["VALIDATION_ERROR"] == "400"
+    assert documented["INTERNAL_ERROR"] == "500"
+    for error in exception_classes:
+        assert documented[error.code] == str(make_error(error).status_code), error.__name__
 
 
 def test_the_development_doc_lists_every_command_line_option(docs):
