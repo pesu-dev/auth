@@ -2,11 +2,8 @@
 
 from __future__ import annotations
 
-import argparse
-import copy
 import datetime
 import logging
-import logging.config
 import os
 from contextlib import asynccontextmanager
 from importlib.metadata import version
@@ -14,15 +11,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, get_args
 from zoneinfo import ZoneInfo
 
-import uvicorn
-
 # Request is imported at runtime on purpose, not under TYPE_CHECKING: the /authenticate route takes the
 # request as a parameter, and FastAPI resolves a route's annotations with get_type_hints() when it is
 # built, which would be a NameError for a name that exists only for type checkers.
 from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
-from fastapi.routing import APIRoute
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -34,9 +28,8 @@ from pydantic import ValidationError
 from starlette.exceptions import HTTPException
 from starlette.routing import Match
 
+from app.cli import main
 from app.docs import (
-    REQUEST_ID_PARAMETER,
-    REQUEST_ID_RESPONSE_HEADER,
     authenticate_docs,
     health_docs,
     metrics_docs,
@@ -58,6 +51,7 @@ from app.metrics.middleware import record_request_metrics
 from app.metrics.prometheus import PROMETHEUS_CONTENT_TYPE, MetricsFormat, render_prometheus
 from app.models import HealthModel, MetricsModel, RequestModel, ResponseModel
 from app.models.health import Environment
+from app.openapi import install_openapi
 from app.pesu import PESUAcademy
 from app.ratelimit import (
     IP_RATE_LIMIT,
@@ -152,76 +146,9 @@ ip_rate_limiter = SlidingWindowLimiter(IP_RATE_LIMIT, IP_RATE_WINDOW_SECONDS)
 username_failure_limiter = FailedLoginLimiter(USERNAME_FAILURE_LIMIT, USERNAME_FAILURE_WINDOW_SECONDS)
 
 
-# Captured before the override below, so the schema is still built by FastAPI itself. Calling
-# get_openapi() directly would mean restating the fourteen arguments FastAPI passes it, and
-# silently dropping any that were added later or set on the app afterwards.
-_build_openapi_schema = app.openapi
-
-
-def _openapi_without_phantom_validation_errors() -> dict[str, Any]:
-    """Build the OpenAPI schema without the 422 responses this API can never return.
-
-    FastAPI documents a 422 carrying its own `HTTPValidationError` body on every route whose
-    parameters can fail validation. This API never returns that: `validation_exception_handler`
-    turns every `RequestValidationError` into a **400** with the same
-    `{status, message, timestamp}` body as every other error. Leaving the 422 in Swagger would
-    document a response that cannot occur, in a shape this API never emits.
-
-    Only the auto-generated ones are removed. `/authenticate` genuinely returns a 422 for a profile
-    response it cannot parse and documents it with `ResponseModel`, so it is matched on its schema and kept.
-
-    The documented response examples are also put back as written: FastAPI drops every null from the
-    schema, examples included, which would show a profile field with no value as absent, not null.
-
-    Returns:
-        dict[str, Any]: The OpenAPI schema, cached on the app after the first call.
-    """
-    if app.openapi_schema:
-        return app.openapi_schema
-    schema = _build_openapi_schema()
-    _restore_documented_examples(schema)
-    phantom = "#/components/schemas/HTTPValidationError"
-    for operations in schema.get("paths", {}).values():
-        for operation in operations.values():
-            response = operation.get("responses", {}).get("422", {})
-            content = response.get("content", {}).get("application/json", {})
-            if content.get("schema", {}).get("$ref") == phantom:
-                del operation["responses"]["422"]
-
-            parameters = operation.setdefault("parameters", [])
-            parameters.append(dict(REQUEST_ID_PARAMETER))
-
-            for documented_response in operation.get("responses", {}).values():
-                headers = documented_response.setdefault("headers", {})
-                headers.setdefault(REQUEST_ID_HEADER, dict(REQUEST_ID_RESPONSE_HEADER))
-    # Nothing references them once the phantom responses are gone
-    for name in ("HTTPValidationError", "ValidationError"):
-        schema.get("components", {}).get("schemas", {}).pop(name, None)
-    app.openapi_schema = schema
-    return schema
-
-
-def _restore_documented_examples(schema: dict[str, Any]) -> None:
-    """Put each route's documented response examples back into the schema exactly as written.
-
-    Args:
-        schema (dict[str, Any]): The OpenAPI schema FastAPI built, changed in place.
-    """
-    for route in app.routes:
-        # A route kept out of the schema, such as a HEAD beside a GET, has no operation to restore
-        if not isinstance(route, APIRoute) or not route.include_in_schema:
-            continue
-        # An APIRoute always has methods; the attribute is typed as optional all the same
-        for method in route.methods or ():
-            responses = schema["paths"][route.path][method.lower()]["responses"]
-            for code, documented in route.responses.items():
-                for media_type, content in documented.get("content", {}).items():
-                    examples = {key: content[key] for key in ("example", "examples") if key in content}
-                    responses[str(code)]["content"][media_type].update(examples)
-
-
-# Replacing FastAPI's openapi method is the documented way to customise the schema; mypy flags any method assignment
-app.openapi = _openapi_without_phantom_validation_errors  # type: ignore[method-assign]
+# Documents the responses this API sends, not FastAPI's 422s. The schema is built on first use, so the routes
+# below are in it.
+install_openapi(app)
 
 
 app.add_route(
@@ -545,66 +472,6 @@ async def authenticate(payload: RequestModel, request: Request) -> JSONResponse:
             status_code=500,
             message="Internal Server Error. Please try again later.",
         )
-
-
-def _build_arg_parser() -> argparse.ArgumentParser:
-    """Build the command line parser for running the API.
-
-    Returns:
-        argparse.ArgumentParser: The parser, with --host, --port and --debug.
-    """
-    parser = argparse.ArgumentParser(
-        description="PESUAuth API - A simple API to authenticate PESU credentials using PESU Academy.",
-    )
-    parser.add_argument(
-        "--host",
-        type=str,
-        default="0.0.0.0",
-        help="Host to run the FastAPI application on. Default is 0.0.0.0",
-    )
-    parser.add_argument(
-        "--port",
-        type=int,
-        default=os.environ.get("PORT", "5000"),
-        help=(
-            "Port to run the FastAPI application on. Can also be set with the "
-            " PORT environment variable. Default is 5000."
-        ),
-    )
-    parser.add_argument(
-        "--debug",
-        action="store_true",
-        help="Run the application in debug mode with detailed logging.",
-    )
-
-    return parser
-
-
-def main() -> None:
-    """Main function to run the FastAPI application with command line arguments."""
-    parser = _build_arg_parser()
-    args = parser.parse_args()
-
-    logging_level = logging.DEBUG if args.debug else logging.INFO
-    log_config = copy.deepcopy(uvicorn.config.LOGGING_CONFIG)
-    log_config.setdefault("filters", {})["request_id"] = {"()": "app.request_id.RequestIdFilter"}
-    log_config["formatters"]["app"] = {
-        "format": "%(request_id)s - %(asctime)s - %(levelname)s - %(filename)s:%(funcName)s:%(lineno)d - %(message)s",
-    }
-    log_config["handlers"]["app"] = {
-        "class": "logging.StreamHandler",
-        "formatter": "app",
-        "filters": ["request_id"],
-    }
-    log_config["root"] = {
-        "level": logging.getLevelName(logging_level),
-        "handlers": ["app"],
-    }
-    # Keep upstream transport diagnostics out of application debug logs.
-    log_config["loggers"]["httpcore2"] = {"level": "INFO"}
-    logging.config.dictConfig(log_config)
-
-    uvicorn.run("app.app:app", host=args.host, port=args.port, reload=args.debug, log_config=log_config)
 
 
 if __name__ == "__main__":  # pragma: no cover
