@@ -10,6 +10,7 @@ from app.metrics.collector import (
     RESPONSES_BY_STATUS,
     ROUTE_LATENCY,
     ROUTE_REQUESTS,
+    UPSTREAM_CIRCUIT_STATE,
     MetricFamily,
     MetricsCollector,
 )
@@ -39,8 +40,35 @@ def test_process_start_time_is_recorded(collector):
 
 
 def test_labelled_families_start_empty(collector):
-    """Labelled series cannot be seeded -- their label values are not known until traffic arrives."""
+    """Most labelled series cannot be seeded -- their label values are not known until traffic arrives."""
     assert list(collector.snapshot().samples(RESPONSES_BY_STATUS.name)) == []
+
+
+def test_a_labelled_family_s_seeds_are_seeded_at_zero(collector):
+    """A family that lists its label sets up front, like one circuit state per call, exposes each from the start."""
+    assert list(collector.snapshot().samples(UPSTREAM_CIRCUIT_STATE.name)) == [
+        ({"operation": "login"}, 0.0),
+        ({"operation": "profile_fetch"}, 0.0),
+    ]
+
+
+def test_seeds_are_seeded_for_a_summary_too(monkeypatch):
+    family = MetricFamily(
+        "pesu_auth_seeded_seconds", "Seeded.", "summary", ("operation",), seeds=((("operation", "x"),),)
+    )
+    monkeypatch.setattr("app.metrics.collector.FAMILIES", (family,))
+
+    snapshot = MetricsCollector(clock=lambda: 1000.0).snapshot()
+
+    assert snapshot.value(f"{family.name}_sum", operation="x") == 0.0
+    assert snapshot.value(f"{family.name}_count", operation="x") == 0.0
+
+
+def test_every_seed_uses_its_family_s_labels():
+    """A seed with other label names would be a series that no recording could ever reach."""
+    for family in FAMILIES:
+        for seed in family.seeds:
+            assert [name for name, _ in seed] == sorted(family.labels), family.name
 
 
 def test_increment_accumulates(collector):

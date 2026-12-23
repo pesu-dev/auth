@@ -25,6 +25,7 @@ from schemathesis.python.asgi import ASGIClient, shutdown_lifespans
 import app.app as app_module
 from app.app import app
 from app.exceptions.authentication import AuthenticationError
+from app.exceptions.limits import ProfileUnavailableError
 from app.metrics.collector import MetricsCollector
 from app.models.upstream import StudentInfo, StudentPhoto
 from app.pesu import DISPATCHER_URL, LOGIN_URL, PESUAcademy
@@ -246,7 +247,7 @@ def test_each_authentication_failure_is_documented(api_schema, wire, conformance
     assert response.status_code == status
 
 
-@pytest.mark.parametrize("limit", ["ip", "username", "circuit", "bulkhead"])
+@pytest.mark.parametrize("limit", ["ip", "username", "circuit", "profile_circuit", "bulkhead"])
 def test_each_turned_away_request_is_documented(api_schema, conformance_checks, monkeypatch, limit):
     """The 429 and the 503s are answered before PESU Academy is called, so no generated request reaches them."""
     pesu = app_module.pesu_academy
@@ -258,13 +259,16 @@ def test_each_turned_away_request_is_documented(api_schema, conformance_checks, 
         with pytest.raises(AuthenticationError), app_module.username_failure_limiter.attempt("u"):
             raise AuthenticationError
     elif limit == "circuit":
-        monkeypatch.setattr(pesu, "_breaker", CircuitBreaker(1, 30.0))
-        pesu._breaker.record(failed=True)
+        monkeypatch.setattr(pesu, "_login_breaker", CircuitBreaker(1, 30.0))
+        pesu._login_breaker.record(failed=True)
+    elif limit == "profile_circuit":
+        monkeypatch.setattr(pesu, "_profile_breaker", CircuitBreaker(1, 30.0, error=ProfileUnavailableError))
+        pesu._profile_breaker.record(failed=True)
     else:
         monkeypatch.setattr(pesu, "_bulkhead", Bulkhead(permits=0, wait_seconds=0.01))
     case = api_schema["/authenticate"]["POST"].Case()
     with TestClient(app) as client:
-        response = client.post("/authenticate", json={"username": "u", "password": "p"})
+        response = client.post("/authenticate", json={"username": "u", "password": "p", "profile": True})
 
     case.validate_response(response, checks=conformance_checks)
     assert response.status_code == (429 if limit in ("ip", "username") else 503)

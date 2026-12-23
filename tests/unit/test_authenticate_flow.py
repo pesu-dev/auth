@@ -458,11 +458,39 @@ def test_pesu_failing_repeatedly_opens_the_circuit(client, wire, collector, asse
     assert 29 <= int(response.headers["retry-after"]) <= 30
     assert len(wire.requests) == 5
     metrics = client.get("/metrics?fmt=json").json()
-    assert metrics["upstreamCircuitState"] == 2
+    assert metrics["upstreamCircuitState"] == {"login": 2, "profile_fetch": 0}
     assert metrics["errorsByType"] == {"UpstreamError": 5, "UpstreamUnavailableError": 1}
-    assert "pesu_auth_upstream_circuit_state 2" in client.get("/metrics").text
+    assert 'pesu_auth_upstream_circuit_state{operation="login"} 2' in client.get("/metrics").text
     # A turned-away login opens no client
     assert metrics["httpClients"] == {"created": 5, "closed": 5}
+
+
+def test_a_failing_profile_call_opens_only_its_own_circuit(
+    client, wire, make_response, login_payload, collector, assert_error_body, caplog
+):
+    wire.routes[LOGIN_URL] = lambda request: make_response(json=login_payload)
+    wire.routes[DISPATCHER_URL] = lambda request: make_response(502)
+    for _ in range(5):
+        assert_error_body(_authenticate(client, profile=True), 502)
+
+    response = _authenticate(client, profile=True)
+
+    body = _assert_turned_away(response, 503, assert_error_body)
+    assert body["message"] == (
+        "PESU Academy cannot return profiles right now. Please try again later, or log in without the profile."
+    )
+    assert 29 <= int(response.headers["retry-after"]) <= 30
+    # Turned away before its login was made
+    assert len(wire.requests) == 10
+    assert "The circuit to PESU Academy (profile_fetch) is open; turned away user=user." in caplog.text
+    # A login without the profile is still let through
+    assert _authenticate(client).status_code == 200
+    assert len(wire.requests) == 11
+    metrics = client.get("/metrics?fmt=json").json()
+    assert metrics["upstreamCircuitState"] == {"login": 0, "profile_fetch": 2}
+    assert metrics["errorsByType"] == {"ProfileFetchError": 5, "ProfileUnavailableError": 1}
+    assert 'pesu_auth_upstream_circuit_state{operation="profile_fetch"} 2' in client.get("/metrics").text
+    assert metrics["httpClients"] == {"created": 6, "closed": 6}
 
 
 def test_wrong_passwords_do_not_open_the_circuit(client, wire, make_response, collector):
@@ -471,7 +499,7 @@ def test_wrong_passwords_do_not_open_the_circuit(client, wire, make_response, co
     for _ in range(10):
         assert _authenticate(client).status_code == 401
 
-    assert client.get("/metrics?fmt=json").json()["upstreamCircuitState"] == 0
+    assert client.get("/metrics?fmt=json").json()["upstreamCircuitState"] == {"login": 0, "profile_fetch": 0}
 
 
 def test_a_full_bulkhead_answers_503(client, pesu_up, monkeypatch, assert_error_body):
