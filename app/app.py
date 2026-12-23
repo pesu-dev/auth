@@ -22,7 +22,6 @@ import uvicorn
 from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
-from fastapi.routing import APIRoute
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -35,8 +34,6 @@ from starlette.exceptions import HTTPException
 from starlette.routing import Match
 
 from app.docs import (
-    REQUEST_ID_PARAMETER,
-    REQUEST_ID_RESPONSE_HEADER,
     authenticate_docs,
     health_docs,
     metrics_docs,
@@ -58,6 +55,7 @@ from app.metrics.middleware import record_request_metrics
 from app.metrics.prometheus import PROMETHEUS_CONTENT_TYPE, MetricsFormat, render_prometheus
 from app.models import HealthModel, MetricsModel, RequestModel, ResponseModel
 from app.models.health import Environment
+from app.openapi import install_openapi
 from app.pesu import PESUAcademy
 from app.ratelimit import (
     IP_RATE_LIMIT,
@@ -152,76 +150,9 @@ ip_rate_limiter = SlidingWindowLimiter(IP_RATE_LIMIT, IP_RATE_WINDOW_SECONDS)
 username_failure_limiter = FailedLoginLimiter(USERNAME_FAILURE_LIMIT, USERNAME_FAILURE_WINDOW_SECONDS)
 
 
-# Captured before the override below, so the schema is still built by FastAPI itself. Calling
-# get_openapi() directly would mean restating the fourteen arguments FastAPI passes it, and
-# silently dropping any that were added later or set on the app afterwards.
-_build_openapi_schema = app.openapi
-
-
-def _openapi_without_phantom_validation_errors() -> dict[str, Any]:
-    """Build the OpenAPI schema without the 422 responses this API can never return.
-
-    FastAPI documents a 422 carrying its own `HTTPValidationError` body on every route whose
-    parameters can fail validation. This API never returns that: `validation_exception_handler`
-    turns every `RequestValidationError` into a **400** with the same
-    `{status, message, timestamp}` body as every other error. Leaving the 422 in Swagger would
-    document a response that cannot occur, in a shape this API never emits.
-
-    Only the auto-generated ones are removed. `/authenticate` genuinely returns a 422 for a profile
-    response it cannot parse and documents it with `ResponseModel`, so it is matched on its schema and kept.
-
-    The documented response examples are also put back as written: FastAPI drops every null from the
-    schema, examples included, which would show a profile field with no value as absent, not null.
-
-    Returns:
-        dict[str, Any]: The OpenAPI schema, cached on the app after the first call.
-    """
-    if app.openapi_schema:
-        return app.openapi_schema
-    schema = _build_openapi_schema()
-    _restore_documented_examples(schema)
-    phantom = "#/components/schemas/HTTPValidationError"
-    for operations in schema.get("paths", {}).values():
-        for operation in operations.values():
-            response = operation.get("responses", {}).get("422", {})
-            content = response.get("content", {}).get("application/json", {})
-            if content.get("schema", {}).get("$ref") == phantom:
-                del operation["responses"]["422"]
-
-            parameters = operation.setdefault("parameters", [])
-            parameters.append(dict(REQUEST_ID_PARAMETER))
-
-            for documented_response in operation.get("responses", {}).values():
-                headers = documented_response.setdefault("headers", {})
-                headers.setdefault(REQUEST_ID_HEADER, dict(REQUEST_ID_RESPONSE_HEADER))
-    # Nothing references them once the phantom responses are gone
-    for name in ("HTTPValidationError", "ValidationError"):
-        schema.get("components", {}).get("schemas", {}).pop(name, None)
-    app.openapi_schema = schema
-    return schema
-
-
-def _restore_documented_examples(schema: dict[str, Any]) -> None:
-    """Put each route's documented response examples back into the schema exactly as written.
-
-    Args:
-        schema (dict[str, Any]): The OpenAPI schema FastAPI built, changed in place.
-    """
-    for route in app.routes:
-        # A route kept out of the schema, such as a HEAD beside a GET, has no operation to restore
-        if not isinstance(route, APIRoute) or not route.include_in_schema:
-            continue
-        # An APIRoute always has methods; the attribute is typed as optional all the same
-        for method in route.methods or ():
-            responses = schema["paths"][route.path][method.lower()]["responses"]
-            for code, documented in route.responses.items():
-                for media_type, content in documented.get("content", {}).items():
-                    examples = {key: content[key] for key in ("example", "examples") if key in content}
-                    responses[str(code)]["content"][media_type].update(examples)
-
-
-# Replacing FastAPI's openapi method is the documented way to customise the schema; mypy flags any method assignment
-app.openapi = _openapi_without_phantom_validation_errors  # type: ignore[method-assign]
+# Documents the responses this API sends, not FastAPI's 422s. The schema is built on first use, so the routes
+# below are in it.
+install_openapi(app)
 
 
 app.add_route(
