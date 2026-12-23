@@ -19,7 +19,8 @@ if TYPE_CHECKING:
 def install_openapi(app: FastAPI) -> None:
     """Replace `app.openapi` with `_openapi_without_phantom_validation_errors`.
 
-    The schema is built on the first call and cached on the app, so routes added after this still appear in it.
+    Nothing is built here: the schema is built on the first call to `app.openapi`, and cached on the app, so it
+    includes the routes added after this.
 
     Args:
         app (FastAPI): The application whose schema to replace.

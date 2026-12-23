@@ -6,17 +6,9 @@ from functools import partial
 import httpx2
 import pytest
 
-from app.exceptions.authentication import (
-    AuthenticationError,
-    ProfileFetchError,
-    UpstreamError,
-)
+from app.exceptions.authentication import AuthenticationError, ProfileFetchError, UpstreamError
 from app.exceptions.limits import ProfileUnavailableError, ServerBusyError, UpstreamUnavailableError
-from app.metrics.collector import (
-    UPSTREAM_CIRCUIT_STATE,
-    UPSTREAM_OPERATIONS,
-    UPSTREAM_RESPONSES,
-)
+from app.metrics.collector import UPSTREAM_CIRCUIT_STATE, UPSTREAM_OPERATIONS, UPSTREAM_RESPONSES
 from app.pesu import DISPATCHER_URL, PESUAcademy, _upstream_call
 from app.resilience import Bulkhead, CircuitBreaker, CircuitState
 

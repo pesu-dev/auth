@@ -5,16 +5,8 @@ import asyncio
 import httpx2
 import pytest
 
-from app.exceptions.authentication import (
-    AuthenticationError,
-    ProfileFetchError,
-    UpstreamError,
-)
-from app.metrics.collector import (
-    PROFILE_PARSE_ERRORS,
-    UPSTREAM_REQUESTS,
-    UPSTREAM_RESPONSES,
-)
+from app.exceptions.authentication import AuthenticationError, ProfileFetchError, UpstreamError
+from app.metrics.collector import PROFILE_PARSE_ERRORS, UPSTREAM_REQUESTS, UPSTREAM_RESPONSES
 from app.pesu import _CLOSE_TASKS, DISPATCHER_URL, LOGIN_URL, _upstream_call
 
 

@@ -66,5 +66,6 @@ def main() -> None:
     log_config["loggers"]["httpcore2"] = {"level": "INFO"}
     logging.config.dictConfig(log_config)
 
-    # By import string, so this module never imports app.app (which runs it), and --debug can reload it
+    # By import string: --debug's reload needs one, and importing app.app here would be circular, since it imports
+    # this module
     uvicorn.run("app.app:app", host=args.host, port=args.port, reload=args.debug, log_config=log_config)

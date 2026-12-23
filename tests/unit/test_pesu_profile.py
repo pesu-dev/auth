@@ -1,15 +1,10 @@
-"""Tests for the profile PESUAcademy builds from PESU Academy's responses: each field, as sent or null."""
+"""Tests for the profile PESUAcademy builds from PESU's responses: each field as sent or null, and parse errors."""
 
 import pytest
 from pydantic.alias_generators import to_snake
 
-from app.exceptions.authentication import (
-    ProfileParseError,
-)
-from app.metrics.collector import (
-    PROFILE_FIELD_FILTERING,
-    PROFILE_PARSE_ERRORS,
-)
+from app.exceptions.authentication import ProfileParseError
+from app.metrics.collector import PROFILE_FIELD_FILTERING, PROFILE_PARSE_ERRORS
 from app.models import ProfileModel
 from app.pesu import PESUAcademy
 
