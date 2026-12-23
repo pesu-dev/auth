@@ -65,6 +65,8 @@ newest release.
   charts the counters from `/metrics` for both environments. The counters reset when a service restarts, which on
   Render is often.
 - A `503` from the authentication checks means calls to PESU Academy are paused because it has been failing
-  (`upstream_circuit_state` reads `2`, and `errors_total` counts `UpstreamUnavailableError`), or that 20 logins were
-  already in progress (`ServerBusyError`); see [architecture.md](architecture.md#calls-to-pesu-academy). Clients
+  (`upstream_circuit_state{operation="login"}` reads `2`, and `errors_total` counts `UpstreamUnavailableError`), or that
+  20 logins were already in progress (`ServerBusyError`). When only the profile calls are failing,
+  `upstream_circuit_state{operation="profile_fetch"}` reads `2`, only checks that ask for the profile get a `503`, and
+  `errors_total` counts `ProfileUnavailableError`; see [architecture.md](architecture.md#calls-to-pesu-academy). Clients
   turned away by the rate limits show up as `RateLimitError` in `errors_total`.

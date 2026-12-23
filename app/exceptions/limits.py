@@ -43,7 +43,10 @@ class RateLimitError(PESUAcademyError):
 
 
 class UpstreamUnavailableError(PESUAcademyError):
-    """Raised when the circuit breaker in front of PESU Academy is open, or its trial is running, so no call is made."""
+    """Raised when the circuit breaker in front of the login to PESU Academy is open, or its trial is running.
+
+    No call is made. Its subclass ProfileUnavailableError is the same for the profile call's breaker.
+    """
 
     def __init__(
         self,
@@ -60,6 +63,32 @@ class UpstreamUnavailableError(PESUAcademyError):
             detail (str | None): What the log is told.
         """
         super().__init__(message, status_code=503, headers=_retry_after_header(retry_after), detail=detail)
+
+
+class ProfileUnavailableError(UpstreamUnavailableError):
+    """Raised when the circuit breaker in front of PESU Academy's profile call is open, or its trial is running.
+
+    Only a login that asks for the profile is turned away: the login call has a breaker of its own, so a
+    login without the profile is still let through, and the message says so.
+    """
+
+    def __init__(
+        self,
+        message: str = (
+            "PESU Academy cannot return profiles right now. Please try again later, or log in without the profile."
+        ),
+        *,
+        retry_after: float,
+        detail: str | None = None,
+    ) -> None:
+        """Initialize the ProfileUnavailableError.
+
+        Args:
+            message (str): What the caller is told.
+            retry_after (float): Seconds until the profile call's breaker lets a request through again.
+            detail (str | None): What the log is told.
+        """
+        super().__init__(message, retry_after=retry_after, detail=detail)
 
 
 class ServerBusyError(PESUAcademyError):

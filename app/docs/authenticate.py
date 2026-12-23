@@ -374,8 +374,9 @@ authenticate_docs = ApiDocs(
         503: {
             "description": (
                 "Service Unavailable - The request was not sent to PESU Academy: it has been failing, so calls to "
-                "it are paused for a while, or too many logins are already in progress. Retry-After says how many "
-                "seconds to wait."
+                "it are paused for a while, or too many logins are already in progress. While only its profile "
+                "calls are failing, only a request for the profile gets this. Retry-After says how many seconds to "
+                "wait."
             ),
             "headers": {**CACHE_CONTROL_HEADER, **RETRY_AFTER_HEADER},
             "model": ResponseModel,
@@ -391,6 +392,22 @@ authenticate_docs = ApiDocs(
                             "value": {
                                 "status": False,
                                 "message": "PESU Academy is currently unavailable. Please try again later.",
+                                "timestamp": "2024-07-28T22:30:10.103368+05:30",
+                            },
+                        },
+                        "profile_unavailable": {
+                            "summary": "PESU Academy's profile calls have been failing",
+                            "description": (
+                                "Only the profile calls failed several times in a row, so a request for the profile "
+                                "is answered at once for 30 seconds, without logging in. The same request without the "
+                                "profile is still sent to PESU Academy."
+                            ),
+                            "value": {
+                                "status": False,
+                                "message": (
+                                    "PESU Academy cannot return profiles right now. Please try again later, or log in "
+                                    "without the profile."
+                                ),
                                 "timestamp": "2024-07-28T22:30:10.103368+05:30",
                             },
                         },

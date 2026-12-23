@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from collections import defaultdict
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Literal, get_args
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
@@ -16,15 +16,24 @@ MetricType = Literal["counter", "gauge", "summary"]
 
 METRIC_PREFIX = "pesu_auth_"
 
+# The calls made to PESU Academy: the values of every upstream family's operation label
+UpstreamOperation = Literal["login", "profile_fetch"]
+UPSTREAM_OPERATIONS: tuple[UpstreamOperation, ...] = get_args(UpstreamOperation)
+
 
 @dataclass(frozen=True, slots=True)
 class MetricFamily:
-    """A metric family: its exposed name, documentation, type and permitted label names."""
+    """A metric family: its exposed name, documentation, type and permitted label names.
+
+    `seeds` lists label sets to expose at zero from the start, for a labelled family whose every value
+    is known up front; an unlabelled family is always seeded.
+    """
 
     name: str
     documentation: str
     metric_type: MetricType
     labels: tuple[str, ...] = ()
+    seeds: tuple[LabelKey, ...] = ()
 
 
 REQUESTS_TOTAL = MetricFamily(
@@ -137,8 +146,11 @@ UPSTREAM_LATENCY = MetricFamily(
 )
 UPSTREAM_CIRCUIT_STATE = MetricFamily(
     f"{METRIC_PREFIX}upstream_circuit_state",
-    "Circuit breaker in front of PESU Academy: 0 closed, 1 half-open, 2 open.",
+    "Circuit breaker per call to PESU Academy: 0 closed, 1 half-open, 2 open.",
     "gauge",
+    ("operation",),
+    # Both breakers start closed, and a gauge that is missing until its first change reads as no data
+    seeds=tuple((("operation", operation),) for operation in UPSTREAM_OPERATIONS),
 )
 HTTP_CLIENTS = MetricFamily(
     f"{METRIC_PREFIX}http_clients_total",
@@ -230,7 +242,7 @@ class MetricsCollector:
     """
 
     def __init__(self, *, clock: Callable[[], float] | None = None) -> None:
-        """Initialize the collector and seed every unlabelled series at zero.
+        """Initialize the collector and seed every unlabelled series, and each family's seeds, at zero.
 
         Args:
             clock (Callable[[], float] | None): Wall-clock source, injected by tests.
@@ -238,17 +250,16 @@ class MetricsCollector:
         self._clock = clock or time.time
         self._start_time = self._clock()
         self._values: defaultdict[str, dict[LabelKey, float]] = defaultdict(dict)
-        # Seed the unlabelled series so a freshly started process still exposes them. Without this
-        # there is no series at all until the first request, and a rate over a series that springs
-        # into existence mid-window reads as a spike.
+        # Seed the unlabelled series, and the label sets a family lists, so a freshly started process
+        # still exposes them. Without this there is no series at all until the first request, and a
+        # rate over a series that springs into existence mid-window reads as a spike.
         for family in FAMILIES:
-            if family.labels:
-                continue
-            if family.metric_type == "summary":
-                self._values[f"{family.name}_sum"][()] = 0.0
-                self._values[f"{family.name}_count"][()] = 0.0
-            else:
-                self._values[family.name][()] = 0.0
+            for key in family.seeds if family.labels else ((),):
+                if family.metric_type == "summary":
+                    self._values[f"{family.name}_sum"][key] = 0.0
+                    self._values[f"{family.name}_count"][key] = 0.0
+                else:
+                    self._values[family.name][key] = 0.0
         self._values[PROCESS_START_TIME.name][()] = self._start_time
 
     @staticmethod

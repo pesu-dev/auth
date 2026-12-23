@@ -465,8 +465,9 @@ async def authenticate(payload: RequestModel, request: Request) -> JSONResponse:
 
     Requests are rate-limited per client IP address, and failed logins per username; a request over
     either limit gets a 429 without reaching PESU Academy. While PESU Academy is failing, or too many
-    logins are already in progress, a request gets a 503 instead. Both carry a Retry-After header with
-    the seconds to wait.
+    logins are already in progress, a request gets a 503 instead; while only its profile calls are
+    failing, only a request for the profile does. Both carry a Retry-After header with the seconds to
+    wait.
 
     Request body parameters:
     - username (str): The user's SRN, PRN, email address, or phone number.

@@ -61,6 +61,9 @@ class CircuitBreaker:
 
     What counts as a failure is decided by the code that makes the call (`app.pesu._upstream_call`),
     which reports each outcome with `record`.
+
+    A breaker guards one kind of call: PESUAcademy keeps one for the login and one for the profile, so
+    that failures of one are never counted against the other.
     """
 
     def __init__(
@@ -70,6 +73,8 @@ class CircuitBreaker:
         *,
         clock: Callable[[], float] = time.monotonic,
         on_change: Callable[[CircuitState], None] | None = None,
+        name: str = "PESU Academy",
+        error: type[UpstreamUnavailableError] = UpstreamUnavailableError,
     ) -> None:
         """Initialize the circuit breaker, closed.
 
@@ -78,11 +83,15 @@ class CircuitBreaker:
             cool_down_seconds (float): How long the circuit stays open before a trial request.
             clock (Callable[[], float]): Monotonic clock in seconds, injected by tests.
             on_change (Callable[[CircuitState], None] | None): Called with the new state on every change.
+            name (str): What the breaker guards, for the log.
+            error (type[UpstreamUnavailableError]): The 503 to turn a request away with.
         """
         self._failure_threshold = failure_threshold
         self._cool_down_seconds = cool_down_seconds
         self._clock = clock
         self._on_change = on_change
+        self._name = name
+        self._error = error
         self._state = CircuitState.CLOSED
         self._failures = 0
         self._opened_at = 0.0
@@ -114,21 +123,22 @@ class CircuitBreaker:
             bool: Whether this request is the trial.
 
         Raises:
-            UpstreamUnavailableError: If the circuit is open, or half-open with another request as its trial.
+            UpstreamUnavailableError: The breaker's error, if the circuit is open, or half-open with another
+                request as its trial.
         """
         if self._state is CircuitState.OPEN:
             remaining = self._opened_at + self._cool_down_seconds - self._clock()
             if remaining > 0:
-                raise UpstreamUnavailableError(
+                raise self._error(
                     retry_after=remaining,
-                    detail=f"The circuit to PESU Academy is open; turned away user={username}.",
+                    detail=f"The circuit to {self._name} is open; turned away user={username}.",
                 )
             self._change(CircuitState.HALF_OPEN)
         if self._state is CircuitState.HALF_OPEN and not is_trial:
             if self._trial_in_flight:
-                raise UpstreamUnavailableError(
+                raise self._error(
                     retry_after=BUSY_RETRY_AFTER_SECONDS,
-                    detail=f"The circuit to PESU Academy is half-open, its trial running; turned away user={username}.",
+                    detail=f"The circuit to {self._name} is half-open, its trial running; turned away user={username}.",
                 )
             self._trial_in_flight = True
             return True
@@ -149,7 +159,8 @@ class CircuitBreaker:
             Callable[[], None]: The check to call just before calling PESU Academy.
 
         Raises:
-            UpstreamUnavailableError: If the circuit is open, or half-open with its trial still running.
+            UpstreamUnavailableError: The breaker's error, if the circuit is open, or half-open with its trial
+                still running.
         """
         is_trial = self._let_through(username, is_trial=False)
 

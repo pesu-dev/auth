@@ -18,12 +18,12 @@ from app.exceptions.authentication import (
     ProfileParseError,
     UpstreamError,
 )
-from app.exceptions.limits import RateLimitError, ServerBusyError, UpstreamUnavailableError
+from app.exceptions.limits import ProfileUnavailableError, RateLimitError, ServerBusyError, UpstreamUnavailableError
 from app.models import HealthModel, ProfileModel, RequestModel
 from app.pesu import PESUAcademy
 
 # The errors that tell the caller how long to wait
-RETRY_AFTER_ERRORS = (RateLimitError, UpstreamUnavailableError, ServerBusyError)
+RETRY_AFTER_ERRORS = (RateLimitError, UpstreamUnavailableError, ProfileUnavailableError, ServerBusyError)
 
 
 @pytest.fixture(scope="module")
@@ -379,7 +379,7 @@ def _raise(error):
         (422, (ProfileParseError,)),
         (429, (RateLimitError,)),
         (502, (UpstreamError, ProfileFetchError)),
-        (503, (UpstreamUnavailableError, ServerBusyError)),
+        (503, (UpstreamUnavailableError, ProfileUnavailableError, ServerBusyError)),
     ],
 )
 def test_the_documented_upstream_errors_match_the_exceptions(schema, code, errors):
@@ -395,7 +395,7 @@ def test_the_documented_upstream_errors_match_a_real_response(mock_authenticate,
     mock_authenticate.side_effect = _raise(error)
     response = client.post("/authenticate", json={"username": "u", "password": "p"})
     examples = _authenticate_examples(schema, response.status_code).values()
-    # Matched by message rather than position: 502 and 503 document two errors each
+    # Matched by message rather than position: 502 and 503 document more than one error each
     documented = next((example for example in examples if example["message"] == _raise(error).message), None)
     assert documented is not None, f"no {response.status_code} example documents {error.__name__}'s message"
     assert set(response.json()) == set(documented)

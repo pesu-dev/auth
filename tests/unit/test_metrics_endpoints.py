@@ -71,10 +71,11 @@ def test_json_format_shape(client):
 
 
 def test_the_circuit_state_is_in_both_formats_and_starts_closed(client):
-    assert client.get("/metrics?fmt=json").json()["upstreamCircuitState"] == 0
+    assert client.get("/metrics?fmt=json").json()["upstreamCircuitState"] == {"login": 0, "profile_fetch": 0}
     prometheus = client.get("/metrics").text
     assert "# TYPE pesu_auth_upstream_circuit_state gauge" in prometheus
-    assert "\npesu_auth_upstream_circuit_state 0\n" in prometheus
+    assert '\npesu_auth_upstream_circuit_state{operation="login"} 0\n' in prometheus
+    assert '\npesu_auth_upstream_circuit_state{operation="profile_fetch"} 0\n' in prometheus
 
 
 def test_the_removed_csrf_metrics_are_gone(client):

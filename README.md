@@ -201,16 +201,16 @@ the string `"true"` for `profile`), an unknown key, an empty `fields` list, `fie
 
 #### Responses
 
-| **Code** | **When**                                                                                                                                   |
-| -------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `200`    | The credentials are valid. `profile` is included if it was requested                                                                       |
-| `400`    | The request body failed validation, as described above                                                                                     |
-| `401`    | PESU Academy rejected the credentials: a wrong password, or a user that does not exist                                                     |
-| `422`    | PESU Academy's profile response could not be parsed or held no profile, which means their API changed. Only when the profile was requested |
-| `429`    | Too many requests from this client, or too many failed logins for this username. See [Rate limits](#rate-limits)                           |
-| `500`    | An unexpected failure, rendered by the catch-all handler                                                                                   |
-| `502`    | PESU Academy could not be reached, timed out, or answered the login or profile request unexpectedly                                        |
-| `503`    | The request was not sent to PESU Academy: it has been failing, so calls to it are paused, or too many logins are already in progress       |
+| **Code** | **When**                                                                                                                                                                                                                  |
+| -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `200`    | The credentials are valid. `profile` is included if it was requested                                                                                                                                                      |
+| `400`    | The request body failed validation, as described above                                                                                                                                                                    |
+| `401`    | PESU Academy rejected the credentials: a wrong password, or a user that does not exist                                                                                                                                    |
+| `422`    | PESU Academy's profile response could not be parsed or held no profile, which means their API changed. Only when the profile was requested                                                                                |
+| `429`    | Too many requests from this client, or too many failed logins for this username. See [Rate limits](#rate-limits)                                                                                                          |
+| `500`    | An unexpected failure, rendered by the catch-all handler                                                                                                                                                                  |
+| `502`    | PESU Academy could not be reached, timed out, or answered the login or profile request unexpectedly                                                                                                                       |
+| `503`    | The request was not sent to PESU Academy: it has been failing, so calls to it are paused, or too many logins are already in progress. While only its profile calls are failing, only requests with `profile: true` get it |
 
 Every error this API renders carries the same `{status, message, timestamp}` body, with `status` set to `false`. That
 includes a `404` for an unknown path and a `405` for an unsupported method, whose `Allow` header lists the methods
@@ -230,7 +230,9 @@ the path is served for.
 A request over either limit gets a `429` with `Retry-After`. Wait that many seconds before trying again; retrying
 sooner only gets another `429`. A `503` carries `Retry-After` too. It means PESU Academy has been failing, so for 30
 seconds pesu-auth answers at once rather than making every login wait for it to time out, or that 20 logins are
-already in progress.
+already in progress. The login and the profile are paused separately: while only PESU Academy's profile calls are
+failing, a request with `profile: true` gets a `503` whose message says so, and the same request without the profile
+still works.
 
 These are the defaults. When you run pesu-auth yourself, you can change each limit and its window, or turn a limit off
 with `0`, through the variables in [docs/development.md](docs/development.md#configuration). The 30 seconds and the 20

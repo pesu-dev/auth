@@ -1,10 +1,11 @@
 """The circuit breaker and the bulkhead in front of PESU Academy, on their own, with a fake clock."""
 
 import asyncio
+from contextlib import nullcontext
 
 import pytest
 
-from app.exceptions.limits import ServerBusyError, UpstreamUnavailableError
+from app.exceptions.limits import ProfileUnavailableError, ServerBusyError, UpstreamUnavailableError
 from app.resilience import BUSY_RETRY_AFTER_SECONDS, Bulkhead, CircuitBreaker, CircuitState
 
 
@@ -68,8 +69,28 @@ def test_an_open_circuit_turns_requests_away_with_the_time_left(breaker, clock):
     assert error.message == "PESU Academy is currently unavailable. Please try again later."
     # 19.8 seconds left, rounded up
     assert _retry_after(error) == 20
-    assert error.detail is not None
-    assert "user=someone" in error.detail
+    assert error.detail == "The circuit to PESU Academy is open; turned away user=someone."
+
+
+@pytest.mark.parametrize("cooled_down", [False, True], ids=["open", "half_open"])
+def test_a_breaker_turns_requests_away_with_its_own_error_and_name(clock, cooled_down):
+    breaker = CircuitBreaker(1, 30.0, clock=clock, name="PESU Academy (profile_fetch)", error=ProfileUnavailableError)
+    _fail(breaker)
+    if cooled_down:
+        clock.now += 30.0
+
+    # After the cool-down another request is the trial, still running
+    with breaker.admit("trial") if cooled_down else nullcontext(), pytest.raises(ProfileUnavailableError) as exc_info:
+        with breaker.admit("someone"):
+            pytest.fail("the breaker let a request through")
+
+    error = exc_info.value
+    assert error.status_code == 503
+    assert error.message == (
+        "PESU Academy cannot return profiles right now. Please try again later, or log in without the profile."
+    )
+    state = "half-open, its trial running" if cooled_down else "open"
+    assert error.detail == f"The circuit to PESU Academy (profile_fetch) is {state}; turned away user=someone."
 
 
 def test_retry_after_never_drops_below_one_second(breaker, clock):

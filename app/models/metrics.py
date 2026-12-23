@@ -31,15 +31,15 @@ from app.metrics.collector import (
 
 
 def _counts(snapshot: MetricsSnapshot, name: str, label: str) -> dict[str, int]:
-    """Collapse a single-label counter family into a plain mapping of label value to count.
+    """Collapse a single-label counter or gauge family into a plain mapping of label value to value.
 
     Args:
         snapshot (MetricsSnapshot): The snapshot to read.
-        name (str): The counter family name.
+        name (str): The family name.
         label (str): The label whose value becomes the key.
 
     Returns:
-        dict[str, int]: The counts, keyed by label value.
+        dict[str, int]: The values, keyed by label value.
     """
     return {labels[label]: int(value) for labels, value in snapshot.samples(name)}
 
@@ -360,15 +360,15 @@ class MetricsModel(BaseModel):
         },
     )
 
-    upstream_circuit_state: int = Field(
+    upstream_circuit_state: dict[str, int] = Field(
         ...,
         title="Upstream Circuit State",
         description=(
-            "State of the circuit breaker in front of PESU Academy: 0 closed, 1 half-open, 2 open. It changes "
-            "only when a request arrives, so it still reads 2 after the cool-down until the next request is let "
-            "through as the trial."
+            "State of the circuit breaker in front of each call to PESU Academy, keyed by operation (login, "
+            "profile_fetch): 0 closed, 1 half-open, 2 open. A state changes only when a request arrives, so it "
+            "still reads 2 after the cool-down until the next request is let through as the trial."
         ),
-        json_schema_extra={"example": 0},
+        json_schema_extra={"example": {"login": 0, "profile_fetch": 0}},
     )
 
     http_clients: dict[str, int] = Field(
@@ -432,7 +432,7 @@ class MetricsModel(BaseModel):
             profile_field_filtering=_counts(snapshot, PROFILE_FIELD_FILTERING.name, "enabled"),
             profile_parse_errors=_counts(snapshot, PROFILE_PARSE_ERRORS.name, "reason"),
             upstream=_upstream(snapshot),
-            upstream_circuit_state=int(snapshot.value(UPSTREAM_CIRCUIT_STATE.name)),
+            upstream_circuit_state=_counts(snapshot, UPSTREAM_CIRCUIT_STATE.name, "operation"),
             http_clients=_counts(snapshot, HTTP_CLIENTS.name, "event"),
             lifespan_events=_counts(snapshot, LIFESPAN_EVENTS.name, "event"),
         )

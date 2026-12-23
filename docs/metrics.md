@@ -15,11 +15,11 @@ apart from a drop in traffic.
 
 Collection happens at three layers, and which layer records what is deliberate:
 
-| Layer                  | What it records                                                  | Why there                                                                                                                                                                                        |
-| ---------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **HTTP middleware**    | request counts, status codes, matched route, latency, in-flight  | It is the only place that sees every request, including ones that never reach a route                                                                                                            |
-| **Exception handlers** | the error's exception class                                      | The middleware sees a status code; only the handler knows which class produced it. `UpstreamError` and `ProfileFetchError` are both `502`, and the class is the only thing that tells them apart |
-| **`app/pesu.py`**      | upstream calls, client lifecycle, profile parsing, circuit state | These are not HTTP requests to this API at all, so nothing above could see them                                                                                                                  |
+| Layer                  | What it records                                                   | Why there                                                                                                                                                                                        |
+| ---------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **HTTP middleware**    | request counts, status codes, matched route, latency, in-flight   | It is the only place that sees every request, including ones that never reach a route                                                                                                            |
+| **Exception handlers** | the error's exception class                                       | The middleware sees a status code; only the handler knows which class produced it. `UpstreamError` and `ProfileFetchError` are both `502`, and the class is the only thing that tells them apart |
+| **`app/pesu.py`**      | upstream calls, client lifecycle, profile parsing, circuit states | These are not HTTP requests to this API at all, so nothing above could see them                                                                                                                  |
 
 The middleware and the handlers write to **different metric families**, so a single failed request contributes exactly
 one status sample and exactly one error sample, never two of either.
@@ -73,11 +73,11 @@ therefore shows a steady stream of `/health` requests even with no outside traff
 
 **Failures**
 
-| Metric                           | Meaning                                                                                                                                                                                                                                                                                                                                                                          |
-| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `failures_total{fault}`          | Failed requests by whose fault it was: `client` for 4xx, `server` for 5xx. Alert on `server` without enumerating status codes                                                                                                                                                                                                                                                    |
-| `errors_total{type}`             | Errors rendered by an exception handler, by exception class: `AuthenticationError`, `UpstreamError`, `ProfileFetchError`, `ProfileParseError`, `RateLimitError`, `UpstreamUnavailableError`, `ServerBusyError`, `MetricsAuthorizationError`, `RequestBodyParseError`, `RequestValidationError`, `RouteNotFoundError`, `MethodNotAllowedError`, or whatever reached the catch-all |
-| `validation_errors_total{field}` | Request validation failures by the field that failed. Unrecognised keys collapse into `other`, since the request body is caller-controlled                                                                                                                                                                                                                                       |
+| Metric                           | Meaning                                                                                                                                                                                                                                                                                                                                                                                                     |
+| -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `failures_total{fault}`          | Failed requests by whose fault it was: `client` for 4xx, `server` for 5xx. Alert on `server` without enumerating status codes                                                                                                                                                                                                                                                                               |
+| `errors_total{type}`             | Errors rendered by an exception handler, by exception class: `AuthenticationError`, `UpstreamError`, `ProfileFetchError`, `ProfileParseError`, `RateLimitError`, `UpstreamUnavailableError`, `ProfileUnavailableError`, `ServerBusyError`, `MetricsAuthorizationError`, `RequestBodyParseError`, `RequestValidationError`, `RouteNotFoundError`, `MethodNotAllowedError`, or whatever reached the catch-all |
+| `validation_errors_total{field}` | Request validation failures by the field that failed. Unrecognised keys collapse into `other`, since the request body is caller-controlled                                                                                                                                                                                                                                                                  |
 
 **Authentication**
 
@@ -94,25 +94,27 @@ PESU Academy is the only dependency this service has, and the only thing that ca
 measured separately from the API's own, so a slow request can be attributed rather than guessed at. Two operations,
 both calls to PESU Academy: `login`, and `profile_fetch` (made only when a profile is requested).
 
-| Metric                                       | Meaning                                                                                                                                                                                                                                                                          |
-| -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `upstream_requests_total{operation,outcome}` | Calls by outcome: `success`, `error` (raised, including timeouts), `cancelled` (we walked away: a disconnect or a shutdown, deliberately *not* counted as an error)                                                                                                              |
-| `upstream_responses_total{operation,status}` | The status code PESU Academy returned                                                                                                                                                                                                                                            |
-| `upstream_latency_seconds{operation}`        | Seconds spent waiting on each operation                                                                                                                                                                                                                                          |
-| `upstream_circuit_state`                     | The circuit breaker in front of PESU Academy: `0` closed, `1` half-open (one trial request let through), `2` open (no calls made). A gauge. It changes only when a request arrives, so after the 30-second cool-down it still reads `2` until the next request becomes the trial |
+| Metric                                       | Meaning                                                                                                                                                                                                                                                                                                                                        |
+| -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `upstream_requests_total{operation,outcome}` | Calls by outcome: `success`, `error` (raised, including timeouts), `cancelled` (we walked away: a disconnect or a shutdown, deliberately *not* counted as an error)                                                                                                                                                                            |
+| `upstream_responses_total{operation,status}` | The status code PESU Academy returned                                                                                                                                                                                                                                                                                                          |
+| `upstream_latency_seconds{operation}`        | Seconds spent waiting on each operation                                                                                                                                                                                                                                                                                                        |
+| `upstream_circuit_state{operation}`          | The circuit breaker in front of each call, with a count of its own: `0` closed, `1` half-open (one trial request let through), `2` open (no calls made). A gauge, `0` for both operations from the start. It changes only when a request arrives, so after the 30-second cool-down it still reads `2` until the next request becomes the trial |
 
 A wrong password counts as a **successful** `login` call: PESU answered, with a `401`. The call worked; the
 credentials did not. Likewise a profile response we cannot parse is a successful `profile_fetch`; the fetch worked and
 our parsing of it did not.
 
-The circuit breaker counts failures differently: a timeout or a connection failure (an `error` outcome) and a `5xx`
-response (a `success` outcome, since PESU answered) both count towards opening it, and a `401` or any other response
-does not.
+The circuit breakers count failures differently: a timeout or a connection failure (an `error` outcome) and a `5xx`
+response (a `success` outcome, since PESU answered) both count towards opening the breaker of that operation, and a
+`401` or any other response does not. A failing `profile_fetch` never counts against `login`, nor a successful `login`
+for `profile_fetch`.
 
-A request turned away by a rate limit (`429`), the open circuit or a full bulkhead (`503`) makes no call to PESU
-Academy, so it is in none of these. It is counted in `errors_total` under `RateLimitError`, `UpstreamUnavailableError`
-or `ServerBusyError`, and in `authentication_results_total` as a `failure`. There is no separate rejection counter:
-`errors_total` is it, and the client's IP address and the username are never used as labels.
+A request turned away by a rate limit (`429`), an open circuit or a full bulkhead (`503`) makes no call to PESU Academy,
+so it is in none of these. It is counted in `errors_total` under `RateLimitError`, `UpstreamUnavailableError` (the
+`login` circuit), `ProfileUnavailableError` (the `profile_fetch` circuit, which turns away only logins that ask for the
+profile) or `ServerBusyError`, and in `authentication_results_total` as a `failure`. There is no separate rejection
+counter: `errors_total` is it, and the client's IP address and the username are never used as labels.
 
 **Internals**
 
@@ -216,9 +218,10 @@ pesu_auth_upstream_latency_seconds_sum{operation="login"} 1586.7
 pesu_auth_upstream_latency_seconds_sum{operation="profile_fetch"} 53.2
 pesu_auth_upstream_latency_seconds_count{operation="login"} 773
 pesu_auth_upstream_latency_seconds_count{operation="profile_fetch"} 133
-# HELP pesu_auth_upstream_circuit_state Circuit breaker in front of PESU Academy: 0 closed, 1 half-open, 2 open.
+# HELP pesu_auth_upstream_circuit_state Circuit breaker per call to PESU Academy: 0 closed, 1 half-open, 2 open.
 # TYPE pesu_auth_upstream_circuit_state gauge
-pesu_auth_upstream_circuit_state 0
+pesu_auth_upstream_circuit_state{operation="login"} 0
+pesu_auth_upstream_circuit_state{operation="profile_fetch"} 0
 # HELP pesu_auth_http_clients_total Upstream HTTP client lifecycle. created minus closed is how many are still open.
 # TYPE pesu_auth_http_clients_total counter
 pesu_auth_http_clients_total{event="closed"} 773
@@ -371,7 +374,10 @@ which is `null` rather than absent when nothing has been recorded yet, so the sh
       }
     }
   },
-  "upstreamCircuitState": 0,
+  "upstreamCircuitState": {
+    "login": 0,
+    "profile_fetch": 0
+  },
   "httpClients": {
     "closed": 773,
     "created": 774

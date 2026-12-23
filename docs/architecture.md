@@ -1,7 +1,7 @@
 # Architecture
 
 PESUAuth is a small, stateless FastAPI service. It has no database. Between requests it keeps only in-memory
-[metrics](metrics.md), the rate limits' counts and the circuit breaker's state. PESU Academy is its only dependency.
+[metrics](metrics.md), the rate limits' counts and the circuit breakers' states. PESU Academy is its only dependency.
 
 ## Layout
 
@@ -31,9 +31,10 @@ A call to `/authenticate` goes through these steps:
 1. FastAPI validates the body against `RequestModel`. A body that fails is answered with a `400`.
 1. The route checks the [rate limits](#rate-limits): the client's requests, then the username's failed logins. A
    request over either is a `429`.
-1. The route calls `PESUAcademy.authenticate`. While the [circuit breaker](#calls-to-pesu-academy) is open, that is a
-   `503` at once. Otherwise it takes one of the bulkhead's slots, or a `503` if none frees up within 5 seconds. With a
-   slot, it checks the breaker again, since the circuit may have opened while it waited.
+1. The route calls `PESUAcademy.authenticate`. That is a `503` at once while the login's
+   [circuit breaker](#calls-to-pesu-academy) is open, or, for a login that asks for the profile, while the profile
+   call's breaker is open. Otherwise it takes one of the bulkhead's slots, or a `503` if none frees up within 5
+   seconds. With a slot, it checks the breakers again, since a circuit may have opened while it waited.
 1. It opens a new HTTP client for this request only.
 1. It logs in to PESU Academy with the username and password. A rejected login is a `401`.
 1. If a profile was asked for, it fetches it with the access token from the login, reads the fields it needs, and
@@ -62,7 +63,8 @@ sees.
 | `RateLimitError`            | `429`  | The client or the username is over its rate limit                 |
 | `UpstreamError`             | `502`  | The login failed: PESU Academy was unreachable or answered oddly  |
 | `ProfileFetchError`         | `502`  | The profile fetch failed, or PESU Academy declined to serve it    |
-| `UpstreamUnavailableError`  | `503`  | The circuit breaker is open, or its trial is running              |
+| `UpstreamUnavailableError`  | `503`  | The login's circuit breaker is open, or its trial is running      |
+| `ProfileUnavailableError`   | `503`  | The profile was asked for, and the profile call's breaker is open |
 | `ServerBusyError`           | `503`  | No slot in the bulkhead freed up in time                          |
 | anything else               | `500`  | An unexpected failure, rendered by the catch-all handler          |
 
@@ -78,18 +80,21 @@ sees.
   `null`, and is counted in `profile_parse_errors_total`.
 - **At most 20 logins at a time:** a bulkhead caps the logins talking to PESU Academy at once. A login that finds every
   slot taken waits up to 5 seconds for one, longer than a typical login, then gets a `503` with `Retry-After: 5`.
-- **A circuit breaker:** after 5 calls in a row fail, no call is made for 30 seconds, and every login gets a `503` at
-  once, with `Retry-After` set to the seconds left. Then the next login is let through as a trial, and the others get a
-  `503` while it runs: its success closes the circuit, its failure opens it for another 30 seconds. The trial is the
-  only probe; nothing calls PESU Academy in the background. A failed call is a timeout, a connection failure or a `5xx`.
-  A `401`, any other response, and a cancelled call are not. `upstream_circuit_state` reports the state. The login and
-  the profile calls share one count, and a successful login resets it. So if only the profile calls fail, the circuit
-  seldom opens: each login with a profile waits out the timeout, while logins without one keep working. It opens only
-  when five profile calls fail with no successful login between them, as when several logins with a profile run at
-  once, and then logins without a profile are turned away too until the trial after the cool-down. A breaker per call
-  is #273.
+- **A circuit breaker per call:** the login and the profile call each have one, with a count of its own. After 5 of
+  its calls in a row fail, that call is not made for 30 seconds, and each login that needs it gets a `503` at once,
+  with `Retry-After` set to the seconds left. Then the next login that needs it is let through as a trial, and the
+  others get a `503` while it runs: its success closes the circuit, its failure opens it for another 30 seconds. The
+  trial is the only probe; nothing calls PESU Academy in the background. A failed call is a timeout, a connection
+  failure or a `5xx`. A `401`, any other response, and a cancelled call are not. `upstream_circuit_state{operation}`
+  reports each state.
+  - While the login's circuit is open, every login gets an `UpstreamUnavailableError`.
+  - While the profile call's circuit is open, a login that asks for the profile gets a `ProfileUnavailableError`
+    before its login is made, since its answer would be thrown away. A login without the profile is let through: it
+    does not make the profile call, so that breaker is not asked, and failing profile calls never count against the
+    login.
+  - While both are open, the login's breaker answers, since it is asked first.
 
-The breaker and the bulkhead live in this process's memory, which suits a service that runs as one process. Their
+The breakers and the bulkhead live in this process's memory, which suits a service that runs as one process. Their
 defaults are constants in `app/resilience.py`.
 
 ## Rate limits

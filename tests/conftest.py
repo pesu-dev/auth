@@ -76,10 +76,10 @@ def _metrics_token_unset(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _fresh_limits(monkeypatch):
-    """Give every test its own rate limiters, turned off, and its own circuit breaker and bulkhead.
+    """Give every test its own rate limiters, turned off, and its own circuit breakers and bulkhead.
 
-    All four live on module singletons that outlive a test. Without this, tests that make PESU Academy
-    fail would open the shared circuit for the tests after them, repeated 401s for the same test
+    All of them live on module singletons that outlive a test. Without this, tests that make PESU Academy
+    fail would open the shared circuits for the tests after them, repeated 401s for the same test
     username would lock it out, and the generated requests would soon be rate-limited. The bulkhead's
     semaphore must be new as well, since it binds to the event loop of the first TestClient it makes
     wait. PESU_AUTH_TRUSTED_PROXIES is pinned to 0 so that the staging and production tests can start
@@ -87,18 +87,20 @@ def _fresh_limits(monkeypatch):
     The tests of the limits and the breaker set up their own.
     """
     import app.app
-    from app.metrics.collector import UPSTREAM_CIRCUIT_STATE
+    from app.metrics.collector import UPSTREAM_CIRCUIT_STATE, UPSTREAM_OPERATIONS
     from app.ratelimit import FailedLoginLimiter, SlidingWindowLimiter
-    from app.resilience import Bulkhead, CircuitBreaker
+    from app.resilience import Bulkhead
 
     pesu = app.app.pesu_academy
     monkeypatch.setattr("app.ratelimit.TRUSTED_PROXIES", 0)
     monkeypatch.setattr("app.app.ip_rate_limiter", SlidingWindowLimiter(0, 60))
     monkeypatch.setattr("app.app.username_failure_limiter", FailedLoginLimiter(0, 900))
-    monkeypatch.setattr(pesu, "_breaker", CircuitBreaker(on_change=pesu._record_circuit_state))
+    monkeypatch.setattr(pesu, "_login_breaker", pesu._new_breaker("login"))
+    monkeypatch.setattr(pesu, "_profile_breaker", pesu._new_breaker("profile_fetch"))
     monkeypatch.setattr(pesu, "_bulkhead", Bulkhead())
-    # The fresh breaker is closed, whatever an earlier test left the shared gauge at
-    pesu._metrics.set(UPSTREAM_CIRCUIT_STATE, 0.0)
+    # The fresh breakers are closed, whatever an earlier test left the shared gauges at
+    for operation in UPSTREAM_OPERATIONS:
+        pesu._metrics.set(UPSTREAM_CIRCUIT_STATE, 0.0, operation=operation)
 
 
 def pytest_collection_modifyitems(config, items):
