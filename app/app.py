@@ -2,19 +2,14 @@
 
 from __future__ import annotations
 
-import argparse
-import copy
 import datetime
 import logging
-import logging.config
 import os
 from contextlib import asynccontextmanager
 from importlib.metadata import version
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, get_args
 from zoneinfo import ZoneInfo
-
-import uvicorn
 
 # Request is imported at runtime on purpose, not under TYPE_CHECKING: the /authenticate route takes the
 # request as a parameter, and FastAPI resolves a route's annotations with get_type_hints() when it is
@@ -33,6 +28,7 @@ from pydantic import ValidationError
 from starlette.exceptions import HTTPException
 from starlette.routing import Match
 
+from app.cli import main
 from app.docs import (
     authenticate_docs,
     health_docs,
@@ -476,66 +472,6 @@ async def authenticate(payload: RequestModel, request: Request) -> JSONResponse:
             status_code=500,
             message="Internal Server Error. Please try again later.",
         )
-
-
-def _build_arg_parser() -> argparse.ArgumentParser:
-    """Build the command line parser for running the API.
-
-    Returns:
-        argparse.ArgumentParser: The parser, with --host, --port and --debug.
-    """
-    parser = argparse.ArgumentParser(
-        description="PESUAuth API - A simple API to authenticate PESU credentials using PESU Academy.",
-    )
-    parser.add_argument(
-        "--host",
-        type=str,
-        default="0.0.0.0",
-        help="Host to run the FastAPI application on. Default is 0.0.0.0",
-    )
-    parser.add_argument(
-        "--port",
-        type=int,
-        default=os.environ.get("PORT", "5000"),
-        help=(
-            "Port to run the FastAPI application on. Can also be set with the "
-            " PORT environment variable. Default is 5000."
-        ),
-    )
-    parser.add_argument(
-        "--debug",
-        action="store_true",
-        help="Run the application in debug mode with detailed logging.",
-    )
-
-    return parser
-
-
-def main() -> None:
-    """Main function to run the FastAPI application with command line arguments."""
-    parser = _build_arg_parser()
-    args = parser.parse_args()
-
-    logging_level = logging.DEBUG if args.debug else logging.INFO
-    log_config = copy.deepcopy(uvicorn.config.LOGGING_CONFIG)
-    log_config.setdefault("filters", {})["request_id"] = {"()": "app.request_id.RequestIdFilter"}
-    log_config["formatters"]["app"] = {
-        "format": "%(request_id)s - %(asctime)s - %(levelname)s - %(filename)s:%(funcName)s:%(lineno)d - %(message)s",
-    }
-    log_config["handlers"]["app"] = {
-        "class": "logging.StreamHandler",
-        "formatter": "app",
-        "filters": ["request_id"],
-    }
-    log_config["root"] = {
-        "level": logging.getLevelName(logging_level),
-        "handlers": ["app"],
-    }
-    # Keep upstream transport diagnostics out of application debug logs.
-    log_config["loggers"]["httpcore2"] = {"level": "INFO"}
-    logging.config.dictConfig(log_config)
-
-    uvicorn.run("app.app:app", host=args.host, port=args.port, reload=args.debug, log_config=log_config)
 
 
 if __name__ == "__main__":  # pragma: no cover
