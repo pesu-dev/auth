@@ -449,7 +449,9 @@ scrape_configs:
 ## Adding a metric
 
 1. Define a `MetricFamily` in `app/metrics/collector.py` and add it to `FAMILIES`. Keep its labels to a fixed set of
-   values; never use a raw path, a username, a client's IP address or anything else the caller controls.
+   values; never use a raw path, a username, a client's IP address or anything else the caller controls. An
+   unlabelled family is exposed at `0` from the start; a labelled one whose every value is known up front can list
+   its label sets in `seeds` to be exposed the same way, as `upstream_circuit_state` does for its two operations.
 1. Record it in exactly one layer: the middleware for anything about HTTP requests, an exception handler for anything
    about errors, or `app/pesu.py` for calls to PESU Academy.
 1. Add it to the JSON view in `MetricsModel` and `MetricsModel.from_snapshot` in `app/models/metrics.py`.

@@ -19,6 +19,7 @@ from app.metrics.collector import (
     PROFILE_FIELD_FILTERING,
     PROFILE_PARSE_ERRORS,
     UPSTREAM_CIRCUIT_STATE,
+    UPSTREAM_OPERATIONS,
     UPSTREAM_REQUESTS,
     UPSTREAM_RESPONSES,
     MetricsCollector,
@@ -1291,13 +1292,26 @@ def breaker():
 
 
 @pytest.fixture
+def login_breaker():
+    return RecordingBreaker()
+
+
+@pytest.fixture
 def profile_breaker():
     return RecordingBreaker(error=ProfileUnavailableError)
 
 
 @pytest.fixture
-def guarded(collector, breaker, profile_breaker):
-    return PESUAcademy(collector, login_breaker=breaker, profile_breaker=profile_breaker)
+def guarded(collector, login_breaker, profile_breaker):
+    return PESUAcademy(collector, login_breaker=login_breaker, profile_breaker=profile_breaker)
+
+
+def _cooled_down(clock):
+    """A profile breaker whose circuit opened 30 seconds ago, so the next request that asks it becomes the trial."""
+    opened = CircuitBreaker(1, 30.0, clock=clock, error=ProfileUnavailableError)
+    opened.record(failed=True)
+    clock.now += 30.0
+    return opened
 
 
 def _open(error=UpstreamUnavailableError):
@@ -1367,7 +1381,15 @@ def _profile_down(make_response, login_payload, reply):
     ],
 )
 async def test_the_breakers_count_only_missing_responses_and_5xx_as_failures(
-    guarded, breaker, profile_breaker, upstream, make_response, login_payload, replies, login_outcomes, profile_outcomes
+    guarded,
+    login_breaker,
+    profile_breaker,
+    upstream,
+    make_response,
+    login_payload,
+    replies,
+    login_outcomes,
+    profile_outcomes,
 ):
     upstream.side_effect = [make_response(json=login_payload) if reply is None else reply for reply in replies]
 
@@ -1375,29 +1397,31 @@ async def test_the_breakers_count_only_missing_responses_and_5xx_as_failures(
     with pytest.raises(Exception):
         await guarded.authenticate("user", "pass", profile=True)
 
-    assert breaker.outcomes == login_outcomes
+    assert login_breaker.outcomes == login_outcomes
     assert profile_breaker.outcomes == profile_outcomes
 
 
 @pytest.mark.asyncio
-async def test_a_successful_login_is_a_success_for_the_login_breaker(guarded, breaker, profile_breaker, login_ok):
+async def test_a_successful_login_is_a_success_for_the_login_breaker(guarded, login_breaker, profile_breaker, login_ok):
     await guarded.authenticate("user", "pass")
 
-    assert breaker.outcomes == [False]
+    assert login_breaker.outcomes == [False]
     assert profile_breaker.outcomes == []
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("error", [asyncio.CancelledError(), RuntimeError("our own bug")], ids=["cancelled", "bug"])
+@pytest.mark.parametrize("call", ["login", "profile_fetch"])
 async def test_an_ending_that_says_nothing_about_pesu_is_not_reported(
-    guarded, breaker, profile_breaker, upstream, make_response, login_payload, error
+    guarded, login_breaker, profile_breaker, upstream, make_response, login_payload, call, error
 ):
-    upstream.side_effect = [make_response(json=login_payload), error]
+    upstream.side_effect = [error] if call == "login" else [make_response(json=login_payload), error]
 
     with pytest.raises(type(error)):
         await guarded.authenticate("user", "pass", profile=True)
 
-    assert breaker.outcomes == [False]
+    # Only the login that PESU answered is reported
+    assert login_breaker.outcomes == ([] if call == "login" else [False])
     assert profile_breaker.outcomes == []
 
 
@@ -1452,13 +1476,38 @@ async def test_an_open_circuit_answers_without_waiting_for_a_slot(collector, ups
 
 
 @pytest.mark.asyncio
-async def test_a_login_without_the_profile_is_let_through_while_the_profile_circuit_is_open(collector, login_ok):
-    profile_breaker = _open(ProfileUnavailableError)
+async def test_a_login_without_the_profile_leaves_the_profile_circuit_alone(
+    collector, upstream, make_response, login_payload, profile_payload, clock
+):
+    profile_breaker = _cooled_down(clock)
     pesu = PESUAcademy(collector, profile_breaker=profile_breaker)
+    upstream.side_effect = [make_response(json=login_payload)]
 
     assert (await pesu.authenticate("user", "pass"))["status"] is True
-    # Nor did it take the profile breaker's trial, or move it at all
+    # It never asked the profile breaker, so it did not take the trial: the circuit has not even turned half-open
     assert profile_breaker.state is CircuitState.OPEN
+
+    upstream.side_effect = [make_response(json=login_payload), make_response(json=profile_payload)]
+    assert "profile" in await pesu.authenticate("user", "pass", profile=True)
+    assert profile_breaker.state is CircuitState.CLOSED
+
+
+@pytest.mark.asyncio
+async def test_a_profile_trial_whose_login_is_rejected_leaves_the_next_profile_login_as_the_trial(
+    collector, upstream, make_response, login_payload, profile_payload, clock
+):
+    profile_breaker = _cooled_down(clock)
+    pesu = PESUAcademy(collector, profile_breaker=profile_breaker)
+    upstream.side_effect = [make_response(401, json={"statusCode": 401})]
+
+    with pytest.raises(AuthenticationError):
+        await pesu.authenticate("user", "wrong", profile=True)
+
+    # The trial ended before the profile call, so it said nothing about it, and gave the trial up
+    assert profile_breaker.state is CircuitState.HALF_OPEN
+    upstream.side_effect = [make_response(json=login_payload), make_response(json=profile_payload)]
+    assert "profile" in await pesu.authenticate("user", "pass", profile=True)
+    assert profile_breaker.state is CircuitState.CLOSED
 
 
 @pytest.mark.asyncio
@@ -1578,12 +1627,9 @@ async def test_profile_failures_open_its_circuit_while_the_logins_between_them_s
 async def test_each_gauge_follows_its_own_breaker(collector, upstream, make_response, login_payload, profile_payload):
     clock = [0.0]
     pesu = PESUAcademy(collector)
-    for operation in ("login", "profile_fetch"):
-        setattr(
-            pesu,
-            f"_{operation.split('_')[0]}_breaker",
-            CircuitBreaker(1, 30.0, clock=lambda: clock[0], on_change=partial(pesu._record_circuit_state, operation)),
-        )
+    for attribute, operation in zip(("_login_breaker", "_profile_breaker"), UPSTREAM_OPERATIONS, strict=True):
+        on_change = partial(pesu._record_circuit_state, operation)
+        setattr(pesu, attribute, CircuitBreaker(1, 30.0, clock=lambda: clock[0], on_change=on_change))
 
     # Both seeded closed, before either breaker has changed
     assert _circuit_states(collector) == {"login": 0, "profile_fetch": 0}

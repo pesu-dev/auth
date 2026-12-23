@@ -64,7 +64,7 @@ sees.
 | `UpstreamError`             | `502`  | The login failed: PESU Academy was unreachable or answered oddly  |
 | `ProfileFetchError`         | `502`  | The profile fetch failed, or PESU Academy declined to serve it    |
 | `UpstreamUnavailableError`  | `503`  | The login's circuit breaker is open, or its trial is running      |
-| `ProfileUnavailableError`   | `503`  | The profile was asked for, and the profile call's breaker is open |
+| `ProfileUnavailableError`   | `503`  | The profile call's breaker is open, or its trial is running       |
 | `ServerBusyError`           | `503`  | No slot in the bulkhead freed up in time                          |
 | anything else               | `500`  | An unexpected failure, rendered by the catch-all handler          |
 
@@ -89,9 +89,9 @@ sees.
   reports each state.
   - While the login's circuit is open, every login gets an `UpstreamUnavailableError`.
   - While the profile call's circuit is open, a login that asks for the profile gets a `ProfileUnavailableError`
-    before its login is made, since its answer would be thrown away. A login without the profile is let through: it
-    does not make the profile call, so that breaker is not asked, and failing profile calls never count against the
-    login.
+    before its login is made: the request would fail without the profile anyway, so the login would be a wasted call
+    to PESU Academy. A login without the profile is let through: it does not make the profile call, so that breaker is
+    not asked, and failing profile calls never count against the login.
   - While both are open, the login's breaker answers, since it is asked first.
 
 The breakers and the bulkhead live in this process's memory, which suits a service that runs as one process. Their
