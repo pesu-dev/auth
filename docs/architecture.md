@@ -7,7 +7,9 @@ PESUAuth is a small, stateless FastAPI service. It has no database. Between requ
 
 | Path                | What it holds                                                                                          |
 | ------------------- | ------------------------------------------------------------------------------------------------------ |
-| `app/app.py`        | The FastAPI app: routes, middleware, exception handlers, the OpenAPI schema, CLI                       |
+| `app/app.py`        | The FastAPI app: routes, middleware and exception handlers                                             |
+| `app/cli.py`        | The command line that runs it: `--host`, `--port`, `--debug`, the logging setup and uvicorn            |
+| `app/openapi.py`    | The OpenAPI schema: FastAPI's, without the 422s this API never sends, and with the examples as written |
 | `app/pesu.py`       | `PESUAcademy`: the login and profile calls to PESU Academy, and building profiles                      |
 | `app/resilience.py` | The circuit breaker and the bulkhead in front of PESU Academy                                          |
 | `app/ratelimit.py`  | The rate limits on `/authenticate`, their settings, and finding the client's IP address                |

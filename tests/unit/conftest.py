@@ -20,8 +20,9 @@ from app.exceptions.base import PESUAcademyError
 from app.exceptions.limits import ProfileUnavailableError, RateLimitError, ServerBusyError, UpstreamUnavailableError
 from app.exceptions.metrics import MetricsAuthorizationError
 from app.exceptions.request import MethodNotAllowedError, RequestBodyParseError, RouteNotFoundError
+from app.metrics.collector import HTTP_CLIENTS, MetricsCollector
 from app.models import ErrorResponseModel, HealthModel, MetricsModel, ResponseModel
-from app.pesu import DISPATCHER_URL, LOGIN_URL
+from app.pesu import DISPATCHER_URL, LOGIN_URL, PESUAcademy
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 BENCHMARK_DIR = REPOSITORY_ROOT / "scripts" / "benchmark"
@@ -396,6 +397,34 @@ def upstream():
     """
     with patch("app.pesu.httpx2.AsyncClient.post", new_callable=AsyncMock) as mock_post:
         yield mock_post
+
+
+@pytest.fixture
+def collector():
+    return MetricsCollector(clock=lambda: 1000.0)
+
+
+@pytest.fixture
+def pesu(collector):
+    return PESUAcademy(collector)
+
+
+@pytest.fixture
+def login_ok(upstream, make_response, login_payload):
+    """Upstream that accepts the login and is not asked for a profile."""
+    upstream.side_effect = [make_response(json=login_payload)]
+    return upstream
+
+
+@pytest.fixture
+def clients(collector):
+    """Read how many HTTP clients have been created and closed, as `collector` counts them."""
+
+    def _read():
+        snapshot = collector.snapshot()
+        return {event: snapshot.value(HTTP_CLIENTS.name, event=event) for event in ("created", "closed")}
+
+    return _read
 
 
 @pytest.fixture

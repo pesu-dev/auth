@@ -3,7 +3,7 @@ from typing import get_args
 
 import pytest
 
-from app.app import _build_arg_parser
+from app.cli import build_arg_parser
 from app.exceptions.base import ErrorCode
 
 
@@ -42,7 +42,7 @@ def test_the_readme_lists_every_error_code_with_its_status(repository_root, exce
 
 def test_the_development_doc_lists_every_command_line_option(docs):
     table = (docs / "development.md").read_text()
-    options = [option for action in _build_arg_parser()._actions for option in action.option_strings]
+    options = [option for action in build_arg_parser()._actions for option in action.option_strings]
     for option in options:
         if option not in ("-h", "--help"):
             assert f"| `{option}`" in table, option

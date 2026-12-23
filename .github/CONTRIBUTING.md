@@ -101,7 +101,8 @@ This repository is set up for coding agents. Their instructions, skills and role
 [pesu-dev/skills](https://github.com/pesu-dev/skills), mounted as a git submodule at `.agents/pesudev-skills`, so clone
 with `--recurse-submodules`.
 
-- Do not edit `AGENTS.md` or `.agents/` here: open a pull request against pesu-dev/skills instead.
+- Do not edit `AGENTS.md`, `.agents/` or `.claude/skills` (a link to `.agents/skills`) here: open a pull request
+  against pesu-dev/skills instead.
 - Do not edit `.github/agents/` by hand: it is generated from the roles by `uv run python scripts/sync_agents.py`.
 - To hand an issue to Copilot's cloud agent, assign it here. Copilot opens its pull request from a branch of this
   repository, and a maintainer may need to approve its workflow runs.
