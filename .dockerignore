@@ -5,6 +5,7 @@
 # CI / project meta and agent materials
 .github/
 .agents/
+.claude/
 
 # Python caches and build artifacts
 __pycache__/
