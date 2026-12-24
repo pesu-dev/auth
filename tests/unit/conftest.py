@@ -28,6 +28,7 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 BENCHMARK_DIR = REPOSITORY_ROOT / "scripts" / "benchmark"
 VERSION_CHECK_SCRIPT = REPOSITORY_ROOT / ".github" / "scripts" / "check_version_bump.py"
 ASSIGNMENT_CHECK_SCRIPT = REPOSITORY_ROOT / ".github" / "scripts" / "check_issue_assignment.py"
+SKILLS_MERGE_CHECK_SCRIPT = REPOSITORY_ROOT / ".github" / "scripts" / "check_skills_merge.py"
 # The offset of every timestamp this API returns
 IST_OFFSET = timedelta(hours=5, minutes=30)
 # The variables scripts/run_tests.py needs before it runs the live tests
@@ -342,6 +343,12 @@ def version_check():
 def assignment_check():
     """.github/scripts/check_issue_assignment.py, which is not in an importable package."""
     return _load_script(ASSIGNMENT_CHECK_SCRIPT, "check_issue_assignment")
+
+
+@pytest.fixture(scope="session")
+def skills_merge_check():
+    """.github/scripts/check_skills_merge.py, which is not in an importable package."""
+    return _load_script(SKILLS_MERGE_CHECK_SCRIPT, "check_skills_merge")
 
 
 @pytest.fixture(scope="session")
