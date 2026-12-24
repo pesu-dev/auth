@@ -107,7 +107,7 @@ with `--recurse-submodules`.
 - To hand an issue to Copilot's cloud agent, assign it here. Copilot opens its pull request from a branch of this
   repository, and a maintainer may need to approve its workflow runs.
 
-How the submodule, the generated agents and Dependabot's submodule updates work is described in
+How the submodule, its automatic updates and the generated agents work is described in
 [docs/development.md](../docs/development.md#coding-agents).
 
 ## 🧪 Testing and Code Quality
@@ -181,8 +181,8 @@ new version is one of:
 | major | `5.0.0`      | A backwards-incompatible API or schema change                                                                                                             |
 
 The *Version check* in CI fails on anything else: an unchanged version, a skipped one such as `4.20.0`, or one that
-does not reset the numbers to its right, such as `4.19.1`. Only Dependabot's updates to the agent skills submodule
-need no bump, as they change nothing in the image.
+does not reset the numbers to its right, such as `4.19.1`. Only the automatic updates to the agent skills submodule,
+opened by the *Update agent skills* workflow or Dependabot, need no bump, as they change nothing in the image.
 
 ### 📤 Push and Open a Pull Request
 

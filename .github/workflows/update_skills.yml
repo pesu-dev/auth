@@ -1,0 +1,119 @@
+# Opens the pull request that moves the agent skills submodule, .agents/pesudev-skills, to pesu-dev/skills' latest
+# commit. pesu-dev/skills starts it when a merge to its main changes auth/, so the pull request is open minutes later;
+# it can also be started by hand on dev. Dependabot (.github/dependabot.yml) checks on weekdays, for anything this
+# misses.
+#
+# There is one pull request at a time, on one branch: a newer pesu-dev/skills commit updates it. Nobody else should
+# push to that branch, because the next run replaces it. The Version check needs no bump from these pull requests
+# (.github/scripts/check_version_bump.py), and a maintainer reviews and merges them like any other.
+name: Update agent skills
+
+on:
+  repository_dispatch:
+    types:
+      - skills-updated
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One run at a time. GitHub keeps only the newest waiting run, which is enough: every run takes the latest commit.
+concurrency:
+  group: update_skills
+  cancel-in-progress: false
+
+env:
+  SUBMODULE: .agents/pesudev-skills
+  BRANCH: chore/bump-agent-skills
+
+jobs:
+  open_pull_request:
+    name: Open the pull request
+    runs-on: ubuntu-latest
+    if: github.ref_name == 'dev'
+    steps:
+      - name: Checkout dev with submodules
+        uses: actions/checkout@v7
+        with:
+          ref: dev
+          submodules: true
+          persist-credentials: false
+
+      # The latest commit is read from pesu-dev/skills itself, never from the event that started the run. The Copilot
+      # agents are generated from the skills' roles, so they change in the same pull request.
+      - name: Move the submodule to the latest commit
+        id: update
+        run: |
+          set -euo pipefail
+          OLD_SHA=$(git rev-parse "HEAD:${SUBMODULE}")
+          git -C "$SUBMODULE" fetch --quiet --depth=1 origin main
+          git -C "$SUBMODULE" checkout --quiet --detach FETCH_HEAD
+          NEW_SHA=$(git -C "$SUBMODULE" rev-parse HEAD)
+          if [ "$OLD_SHA" = "$NEW_SHA" ]; then
+            echo "::notice::dev already has pesu-dev/skills ${NEW_SHA}; nothing to do."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          python3 scripts/sync_agents.py
+          git add "$SUBMODULE" .github/agents
+          echo "Moving pesu-dev/skills from ${OLD_SHA} to ${NEW_SHA}:"
+          git diff --cached --name-status
+          {
+            echo "changed=true"
+            echo "old_sha=${OLD_SHA}"
+            echo "new_sha=${NEW_SHA}"
+          } >> "$GITHUB_OUTPUT"
+
+      # The app rather than GITHUB_TOKEN, which may not open pull requests here and whose pull requests wait for
+      # someone to approve their CI. The app can do more than this job needs, so the token is limited to it.
+      - name: Generate release bot token
+        id: app-token
+        if: steps.update.outputs.changed == 'true'
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets.RELEASE_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Open or update the pull request
+        if: steps.update.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+          OLD_SHA: ${{ steps.update.outputs.old_sha }}
+          NEW_SHA: ${{ steps.update.outputs.new_sha }}
+        run: |
+          set -euo pipefail
+          gh auth setup-git
+          PULLS="repos/${GITHUB_REPOSITORY}/pulls"
+          NUMBER=$(gh api "${PULLS}?state=open&base=dev&head=${GITHUB_REPOSITORY_OWNER}:${BRANCH}" --jq '.[0].number // empty')
+
+          # Pushing the same change again would dismiss an approval and rerun CI for nothing. The whole change is
+          # compared, not only the submodule's new commit: if dev's has moved since, the pull request conflicts and has
+          # to be rebuilt, and so does one that somebody else pushed to.
+          if [ -n "$NUMBER" ] && git fetch --quiet --depth=2 origin "$BRANCH" &&
+            [ "$(git diff FETCH_HEAD^ FETCH_HEAD)" = "$(git diff --cached)" ]; then
+            echo "::notice::Pull request #${NUMBER} already has pesu-dev/skills ${NEW_SHA}."
+            exit 0
+          fi
+
+          TITLE="chore: update the agent skills to pesu-dev/skills ${NEW_SHA:0:7}"
+          BODY="Moves the agent skills submodule, \`${SUBMODULE}\`, to pesu-dev/skills' latest commit: [what changed](https://github.com/pesu-dev/skills/compare/${OLD_SHA}...${NEW_SHA}).
+
+          The *Update agent skills* workflow opened this and updates it when pesu-dev/skills changes again, replacing anything pushed to its branch. Any changes in \`.github/agents/\` were generated from the skills' roles by \`scripts/sync_agents.py\`. It needs no version bump, because no image is built from the files it changes."
+
+          # The address with the bot's user ID is the one GitHub links to its account
+          BOT_ID=$(gh api "users/${APP_SLUG}%5Bbot%5D" --jq .id)
+          git config user.name "${APP_SLUG}[bot]"
+          git config user.email "${BOT_ID}+${APP_SLUG}[bot]@users.noreply.github.com"
+          git commit --quiet -m "$TITLE"
+          git push --quiet --force origin "HEAD:refs/heads/${BRANCH}"
+
+          if [ -n "$NUMBER" ]; then
+            URL=$(gh api -X PATCH "${PULLS}/${NUMBER}" -f title="$TITLE" -f body="$BODY" --jq .html_url)
+            echo "::notice::Updated ${URL}"
+          else
+            URL=$(gh api -X POST "$PULLS" -f title="$TITLE" -f body="$BODY" -f base=dev -f head="$BRANCH" --jq .html_url)
+            echo "::notice::Opened ${URL}"
+          fi

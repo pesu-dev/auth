@@ -152,8 +152,9 @@ jobs:
       image_tag: ${{ github.event.pull_request.head.sha }}
       push: false
 
-  # Dependabot's updates that deploy nothing need no bump, on the pull request and after it merges alike, so the
-  # script decides from the pull request's author and changed files rather than from who started the run.
+  # Updates by Dependabot and by update_skills.yml that deploy nothing need no bump, on the pull request and after it
+  # merges alike, so the script decides from the pull request's author and changed files rather than from who started
+  # the run.
   version_check:
     name: Version check
     needs: [pr_source_checker]

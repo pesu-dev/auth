@@ -162,6 +162,7 @@ def test_reads_the_changed_files_without_blank_lines(version_check, tmp_path):
     assert version_check.read_changed_files(path) == [".github/dependabot.yml", "app/app.py"]
 
 
+@pytest.mark.parametrize("bot", ["dependabot[bot]", "pesu-dev-gh-app[bot]"])
 @pytest.mark.parametrize(
     "changed",
     [
@@ -170,8 +171,8 @@ def test_reads_the_changed_files_without_blank_lines(version_check, tmp_path):
         [".agents/pesudev-skills", ".github/agents/implementer.agent.md"],  # with the agents regenerated
     ],
 )
-def test_a_dependabot_change_that_deploys_nothing_needs_no_bump(version_check, changed):
-    assert version_check.needs_bump("dependabot[bot]", changed) is False
+def test_a_bot_change_that_deploys_nothing_needs_no_bump(version_check, bot, changed):
+    assert version_check.needs_bump(bot, changed) is False
 
 
 @pytest.mark.parametrize(
@@ -183,8 +184,13 @@ def test_a_dependabot_change_that_deploys_nothing_needs_no_bump(version_check, c
         ("dependabot[bot]", [".agentsx/file"]),  # a prefix, not a folder
         ("dependabot[bot]", []),  # nothing known to have changed
         ("dependabot[bot]", None),  # no list at all
+        ("pesu-dev-gh-app[bot]", ["pyproject.toml", "uv.lock"]),  # the app is held to the same paths
+        ("pesu-dev-gh-app[bot]", [".agents/pesudev-skills", "app/app.py"]),
+        ("pesu-dev-gh-app[bot]", None),
         ("aditeyabaral", [".github/workflows/ci_checks.yml"]),  # a person, whatever they change
         ("dependabot", [".agents/pesudev-skills"]),  # not the bot's login
+        ("pesu-dev-gh-app", [".agents/pesudev-skills"]),
+        ("copilot-swe-agent[bot]", [".agents/pesudev-skills"]),  # another bot
         (None, [".agents/pesudev-skills"]),  # an author the lookup could not find
         ("", [".agents/pesudev-skills"]),
     ],
@@ -193,11 +199,12 @@ def test_everything_else_needs_a_bump(version_check, author, changed):
     assert version_check.needs_bump(author, changed) is True
 
 
-def test_a_dependabot_update_that_deploys_nothing_passes_without_a_bump(version_check, tmp_path, monkeypatch, capsys):
-    result = _run_change(version_check, tmp_path, monkeypatch, "dependabot[bot]", [".agents/pesudev-skills"])
+@pytest.mark.parametrize("bot", ["dependabot[bot]", "pesu-dev-gh-app[bot]"])
+def test_a_bot_update_that_deploys_nothing_passes_without_a_bump(version_check, tmp_path, monkeypatch, capsys, bot):
+    result = _run_change(version_check, tmp_path, monkeypatch, bot, [".agents/pesudev-skills"])
 
     assert result == 0
-    assert "No bump needed" in capsys.readouterr().out
+    assert f"No bump needed: this update by {bot} touches only .agents/ and .github/" in capsys.readouterr().out
 
 
 def test_a_dependabot_update_that_deploys_nothing_may_still_bump(version_check, tmp_path, monkeypatch, capsys):
