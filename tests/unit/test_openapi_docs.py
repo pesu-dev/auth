@@ -6,6 +6,8 @@ models it claims to follow, and against real responses.
 """
 
 import json
+import re
+from typing import get_args
 from unittest.mock import patch
 
 import pytest
@@ -18,6 +20,7 @@ from app.exceptions.authentication import (
     ProfileParseError,
     UpstreamError,
 )
+from app.exceptions.base import ErrorCode
 from app.exceptions.limits import ProfileUnavailableError, RateLimitError, ServerBusyError, UpstreamUnavailableError
 from app.models import HealthModel, ProfileModel, RequestModel
 from app.pesu import PESUAcademy
@@ -172,7 +175,40 @@ def test_the_profile_parse_422_is_kept(schema):
     """/authenticate really can return a 422, and it uses this API's own response shape."""
     response = schema["paths"]["/authenticate"]["post"]["responses"]["422"]
     ref = response["content"]["application/json"]["schema"]["$ref"]
-    assert ref.endswith("/ResponseModel")
+    assert ref.endswith("/ErrorResponseModel")
+
+
+def test_every_documented_error_uses_the_error_model(schema):
+    """Every error has a code, so none may be documented with the model of a success, which has none."""
+    for path, verb, operation in _operations(schema):
+        for code, response in operation["responses"].items():
+            for content in response.get("content", {}).values():
+                is_error_model = content["schema"].get("$ref") == "#/components/schemas/ErrorResponseModel"
+                assert is_error_model == (int(code) >= 400), f"{verb} {path} {code}"
+
+
+def test_every_documented_error_example_has_the_code_callers_get(schema, error_codes, make_error):
+    """Callers copy codes from the examples, so an example must not show another error's code."""
+    codes = {(make_error(error).status_code, make_error(error).message): code for error, code in error_codes.items()}
+    codes[500, "Internal Server Error. Please try again later."] = "INTERNAL_ERROR"
+    for path, verb, operation in _operations(schema):
+        for status, response in operation["responses"].items():
+            if int(status) < 400:
+                continue
+            content = response["content"]["application/json"]
+            named = [example["value"] for example in content.get("examples", {}).values()]
+            for example in named or [content["example"]]:
+                # Only a validation error's message is not fixed: it names what was wrong
+                expected = codes.get((int(status), example["message"]), "VALIDATION_ERROR")
+                assert example["code"] == expected, f"{verb} {path} {status}: {example['message']}"
+
+
+def test_the_code_is_an_open_string_whose_description_lists_every_code(schema):
+    """An enum would make a client generated from the schema reject a code added later."""
+    code = schema["components"]["schemas"]["ErrorResponseModel"]["properties"]["code"]
+    assert code["type"] == "string"
+    assert not {"enum", "const"} & set(code)
+    assert re.findall(r"`([A-Z_]+)`", code["description"]) == list(get_args(ErrorCode))
 
 
 def test_the_metrics_format_enum_is_documented(schema):
@@ -202,6 +238,7 @@ def test_the_documented_metrics_401_matches_a_real_response(client, schema, monk
     response = client.get("/metrics")
     assert response.status_code == 401
     assert response.json()["message"] == documented["message"]
+    assert response.json()["code"] == documented["code"]
     assert set(response.json()) == set(documented)
 
 
@@ -211,6 +248,7 @@ def test_the_documented_400_matches_a_real_response(client, schema):
     actual = client.get("/metrics?fmt=xml").json()
     assert actual["status"] == documented["status"]
     assert actual["message"] == documented["message"]
+    assert actual["code"] == documented["code"]
     assert set(actual) == set(documented)
 
 
@@ -221,6 +259,7 @@ def test_the_documented_401_matches_a_real_response(mock_authenticate, client, s
     actual = client.post("/authenticate", json={"username": "u", "password": "p"}).json()
     assert set(actual) == set(documented)
     assert actual["status"] == documented["status"] is False
+    assert actual["code"] == documented["code"]
 
 
 def test_the_documented_health_200_matches_a_real_response(client, schema):
@@ -317,6 +356,7 @@ def test_each_documented_authenticate_400_matches_a_real_response(client, schema
     response = client.post("/authenticate", json=body)
     assert response.status_code == 400
     assert response.json()["message"] == documented["message"]
+    assert response.json()["code"] == documented["code"]
     assert set(response.json()) == set(documented)
 
 
@@ -332,8 +372,6 @@ def test_the_documented_readme_redirect_matches_a_real_response(client, schema):
 
 def test_the_profile_model_documents_every_field(schema):
     """Every field a caller can request is in the published model, in order."""
-    from typing import get_args
-
     from app.models.profile import ProfileField
 
     documented_fields = [field.alias for field in ProfileModel.model_fields.values()]
@@ -343,8 +381,6 @@ def test_the_profile_model_documents_every_field(schema):
 
 def test_the_readme_documents_every_profile_field(schema, repository_root):
     """The README's ProfileObject table is the other place callers read; it lists every field, in order, typed."""
-    import re
-
     readme = (repository_root / "README.md").read_text()
     section = readme.split("##### `ProfileObject`", 1)[1].split("\n### ", 1)[0]
     rows = re.findall(r"^\| `(\w+)` +\| `(\w+)` +\|", section, flags=re.MULTILINE)
@@ -384,8 +420,8 @@ def _raise(error):
 )
 def test_the_documented_upstream_errors_match_the_exceptions(schema, code, errors):
     """Each documented failure is one this API can raise, with that exception's own message."""
-    documented = {example["message"] for example in _authenticate_examples(schema, code).values()}
-    assert documented == {_raise(error).message for error in errors}
+    documented = {(example["code"], example["message"]) for example in _authenticate_examples(schema, code).values()}
+    assert documented == {(error.code, _raise(error).message) for error in errors}
     assert {_raise(error).status_code for error in errors} == {code}
 
 
@@ -400,6 +436,7 @@ def test_the_documented_upstream_errors_match_a_real_response(mock_authenticate,
     assert documented is not None, f"no {response.status_code} example documents {error.__name__}'s message"
     assert set(response.json()) == set(documented)
     assert response.json()["message"] == documented["message"]
+    assert response.json()["code"] == documented["code"]
 
 
 @pytest.mark.parametrize("error", RETRY_AFTER_ERRORS)

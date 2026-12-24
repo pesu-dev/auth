@@ -188,7 +188,7 @@ async def test_unhandled_500_keeps_its_id_and_restores_the_callers_context(
     assert response.status_code == 500
     assert response.headers[REQUEST_ID_HEADER] == valid_request_id
     body = response.json()
-    assert sorted(body) == ["message", "status", "timestamp"]
+    assert sorted(body) == ["code", "message", "status", "timestamp"]
     assert body["status"] is False
     assert body["message"] == "Internal Server Error. Please try again later."
     assert restored_request_id == enclosing_request_id

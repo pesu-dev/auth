@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from app.app import app
 from app.exceptions.authentication import AuthenticationError, ProfileFetchError, ProfileParseError, UpstreamError
 from app.metrics.collector import MetricsCollector
-from app.models import ResponseModel
+from app.models import ErrorResponseModel
 from app.pesu import DISPATCHER_URL, LOGIN_URL
 from app.ratelimit import FailedLoginLimiter, SlidingWindowLimiter
 from app.resilience import Bulkhead
@@ -54,11 +54,11 @@ def assert_error_body(ist_offset):
     def check(response, status):
         body = response.json()
         assert response.status_code == status
-        assert set(body) == {"status", "message", "timestamp"}
+        assert set(body) == {"status", "code", "message", "timestamp"}
         assert body["status"] is False
         assert datetime.fromisoformat(body["timestamp"]).utcoffset() == ist_offset
-        # The documented error shape, which callers are told to parse with ResponseModel
-        ResponseModel.model_validate(body)
+        # The documented error shape, which callers are told to parse with ErrorResponseModel
+        ErrorResponseModel.model_validate(body)
         return body
 
     return check

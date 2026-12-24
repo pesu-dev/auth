@@ -1,15 +1,16 @@
 """Custom docs for the /metrics PESUAuth endpoint."""
 
 from app.docs.base import ApiDocs
-from app.models import MetricsModel, ResponseModel
+from app.models import ErrorResponseModel, MetricsModel
 
 _INTERNAL_SERVER_ERROR = {
     "description": "Internal Server Error.",
-    "model": ResponseModel,
+    "model": ErrorResponseModel,
     "content": {
         "application/json": {
             "example": {
                 "status": False,
+                "code": "INTERNAL_ERROR",
                 "message": "Internal Server Error. Please try again later.",
                 "timestamp": "2024-07-28T22:30:10.103368+05:30",
             }
@@ -158,11 +159,12 @@ metrics_docs = ApiDocs(
         },
         400: {
             "description": "Unrecognised value for `fmt`.",
-            "model": ResponseModel,
+            "model": ErrorResponseModel,
             "content": {
                 "application/json": {
                     "example": {
                         "status": False,
+                        "code": "VALIDATION_ERROR",
                         "message": (
                             "Could not validate request data - query.fmt: Input should be 'prometheus' or 'json'"
                         ),
@@ -177,11 +179,12 @@ metrics_docs = ApiDocs(
                 "response carries `WWW-Authenticate: Bearer`. While `METRICS_TOKEN` is unset this "
                 "cannot occur and the endpoint needs no credentials."
             ),
-            "model": ResponseModel,
+            "model": ErrorResponseModel,
             "content": {
                 "application/json": {
                     "example": {
                         "status": False,
+                        "code": "METRICS_TOKEN_INVALID",
                         "message": "Invalid or missing metrics token.",
                         "timestamp": "2024-07-28T22:30:10.103368+05:30",
                     }

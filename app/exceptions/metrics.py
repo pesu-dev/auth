@@ -1,10 +1,12 @@
 """Custom exception classes for the metrics endpoint. All errors inherit from PESUAcademyError."""
 
-from app.exceptions.base import PESUAcademyError
+from app.exceptions.base import ErrorCode, PESUAcademyError
 
 
 class MetricsAuthorizationError(PESUAcademyError):
     """Raised when the metrics endpoint is token-protected and the request did not present it."""
+
+    code: ErrorCode = "METRICS_TOKEN_INVALID"
 
     def __init__(self, message: str = "Invalid or missing metrics token.") -> None:
         """Initialize the MetricsAuthorizationError with a custom message."""

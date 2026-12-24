@@ -9,10 +9,9 @@ from app.models import ProfileModel
 
 
 class ResponseModel(BaseModel):
-    """The body of every /authenticate response, and of every error this API renders.
+    """The body of a successful /authenticate response. The profile is present only if it was requested.
 
-    On success, status is true and profile is present if it was requested. On an error, status is
-    false, the message says what went wrong, and there is no profile.
+    An error is an ErrorResponseModel instead, like every other error this API renders.
     """
 
     model_config = ConfigDict(strict=True, alias_generator=to_camel, populate_by_name=True)

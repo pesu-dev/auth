@@ -40,11 +40,11 @@ def _openapi_without_phantom_validation_errors(
     FastAPI documents a 422 carrying its own `HTTPValidationError` body on every route whose
     parameters can fail validation. This API never returns that: `validation_exception_handler`
     turns every `RequestValidationError` into a **400** with the same
-    `{status, message, timestamp}` body as every other error. Leaving the 422 in Swagger would
+    `{status, code, message, timestamp}` body as every other error. Leaving the 422 in Swagger would
     document a response that cannot occur, in a shape this API never emits.
 
     Only the auto-generated ones are removed. `/authenticate` genuinely returns a 422 for a profile
-    response it cannot parse and documents it with `ResponseModel`, so it is matched on its schema and kept.
+    response it cannot parse and documents it with `ErrorResponseModel`, so it is matched on its schema and kept.
 
     The documented response examples are also put back as written: FastAPI drops every null from the
     schema, examples included, which would show a profile field with no value as absent, not null.

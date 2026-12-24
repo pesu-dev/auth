@@ -179,6 +179,40 @@ the application logs. The app prefers a valid `Rndr-Id` supplied by Render, then
 `X-Request-ID`. If neither is valid, it generates a UUIDv4 hex ID. A valid ID contains 1–128 ASCII letters, digits, or
 the characters `.`, `_`, and `-`.
 
+### Errors
+
+Every error this API renders, on every route, has the same body, with `status` set to `false`:
+
+```json
+{
+  "status": false,
+  "code": "INVALID_CREDENTIALS",
+  "message": "Invalid username or password, or user does not exist.",
+  "timestamp": "2024-07-28T22:30:10.103368+05:30"
+}
+```
+
+To react to a specific error, compare its `code`, not its `message`. **Codes are stable**: they are never renamed or
+reused, only added. Messages may change. Treat a code you do not know by its HTTP status.
+
+| **Code**                   | **Status** | **When**                                                                                                                    |
+| -------------------------- | ---------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `VALIDATION_ERROR`         | `400`      | The request body or query failed validation, a body that is not well-formed JSON included. The message names what was wrong |
+| `REQUEST_BODY_PARSE_ERROR` | `400`      | The body could not be read at all, such as JSON that is not valid UTF-8                                                     |
+| `INVALID_CREDENTIALS`      | `401`      | PESU Academy rejected the username or password                                                                              |
+| `METRICS_TOKEN_INVALID`    | `401`      | `/metrics` is protected, and the request did not carry its token                                                            |
+| `ROUTE_NOT_FOUND`          | `404`      | No route serves the path                                                                                                    |
+| `METHOD_NOT_ALLOWED`       | `405`      | The path is not served for the method. The `Allow` header lists the methods it is served for                                |
+| `PROFILE_PARSE_ERROR`      | `422`      | PESU Academy's profile response could not be parsed, or held no profile                                                     |
+| `RATE_LIMITED`             | `429`      | Too many requests from this client, or too many failed logins for this username                                             |
+| `INTERNAL_ERROR`           | `500`      | An unexpected failure in pesu-auth                                                                                          |
+| `UPSTREAM_ERROR`           | `502`      | The login failed: PESU Academy could not be reached, timed out, or answered unexpectedly                                    |
+| `PROFILE_FETCH_ERROR`      | `502`      | The login succeeded, but fetching the profile failed or timed out, or PESU Academy declined to serve it                     |
+| `UPSTREAM_UNAVAILABLE`     | `503`      | PESU Academy has been failing, so logins are paused for a while                                                             |
+| `PROFILE_UNAVAILABLE`      | `503`      | Only PESU Academy's profile calls have been failing. The same request without the profile still works                       |
+| `SERVER_BUSY`              | `503`      | Too many logins are already in progress                                                                                     |
+| `HTTP_ERROR`               | any other  | Any other error raised by the web framework                                                                                 |
+
 ### `/authenticate`
 
 You can send a request to the `/authenticate` endpoint with the user's credentials and the API will return a JSON
@@ -197,7 +231,8 @@ The request body is validated strictly. A missing or empty `username` or `passwo
 line break or another invisible character, a value of the wrong type (such as
 the string `"true"` for `profile`), an unknown key, an empty `fields` list, `fields` without `profile: true`, or an unknown field name is rejected with a
 `400`. So is a body that cannot be read at all, such as JSON that is not valid UTF-8, with the fixed message
-`Could not parse request body.`
+`Could not parse request body.` and a code of its own, `REQUEST_BODY_PARSE_ERROR`; every other `400`, malformed JSON
+included, is a `VALIDATION_ERROR`.
 
 #### Responses
 
@@ -212,9 +247,8 @@ the string `"true"` for `profile`), an unknown key, an empty `fields` list, `fie
 | `502`    | PESU Academy could not be reached, timed out, or answered the login or profile request unexpectedly                                        |
 | `503`    | The request was not sent to PESU Academy: it has been failing, or too many logins are in progress. See [Rate limits](#rate-limits)         |
 
-Every error this API renders carries the same `{status, message, timestamp}` body, with `status` set to `false`. That
-includes a `404` for an unknown path and a `405` for an unsupported method, whose `Allow` header lists the methods
-the path is served for.
+Every error has the body described in [Errors](#errors), whose `code` tells apart errors that share a status, such as
+the two `502`s and the three `503`s.
 
 #### Rate limits
 
@@ -231,8 +265,8 @@ A request over either limit gets a `429` with `Retry-After`. Wait that many seco
 sooner only gets another `429`. A `503` carries `Retry-After` too. It means PESU Academy has been failing, so for 30
 seconds pesu-auth answers at once rather than making every login wait for it to time out, or that 20 logins are
 already in progress. The login and the profile are paused separately: while only PESU Academy's profile calls are
-failing, a request with `profile: true` gets a `503` whose message says so, and the same request without the profile
-still works.
+failing, a request with `profile: true` gets a `503` whose code is `PROFILE_UNAVAILABLE`, and the same request without
+the profile still works.
 
 These are the defaults. When you run pesu-auth yourself, you can change each limit and its window, or turn a limit off
 with `0`, through the variables in [docs/development.md](docs/development.md#configuration). The 30 seconds and the 20
@@ -293,10 +327,12 @@ headers and no body, for monitors that check that way.
 
 #### Response Object
 
+A `200` has these fields. An error has the body described in [Errors](#errors) instead.
+
 | **Field**     | **Type**   | **Description**                                                                |
 | ------------- | ---------- | ------------------------------------------------------------------------------ |
-| `status`      | `boolean`  | `true` if healthy, `false` if there was an error                               |
-| `message`     | `str`      | "ok" if healthy, error message otherwise                                       |
+| `status`      | `boolean`  | Always `true`                                                                  |
+| `message`     | `str`      | Always "ok"                                                                    |
 | `timestamp`   | `datetime` | A timezone offset timestamp indicating the time of the health check            |
 | `version`     | `str`      | The version of pesu-auth that is running                                       |
 | `environment` | `str`      | The deployment this instance runs as: `development`, `staging` or `production` |
