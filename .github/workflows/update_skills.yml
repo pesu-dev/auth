@@ -98,7 +98,7 @@ jobs:
             [ "$(git diff FETCH_HEAD^ FETCH_HEAD)" != "$(git diff --cached)" ]; then
             echo "same=false" >> "$GITHUB_OUTPUT"
             if [ "$GITHUB_EVENT_NAME" = "workflow_run" ]; then
-              echo "::notice::CI passed, but the pull request is not exactly the latest update, so it is not merged."
+              echo "::notice::CI passed, but no open pull request is exactly the latest update, so nothing is merged."
             fi
             exit 0
           fi
@@ -146,9 +146,9 @@ jobs:
           TITLE="chore: update the agent skills to pesu-dev/skills ${NEW_SHA:0:7}"
           BODY="Moves the agent skills submodule, \`${SUBMODULE}\`, to pesu-dev/skills' latest commit: [what changed](https://github.com/pesu-dev/skills/compare/${OLD_SHA}...${NEW_SHA}).
 
-          **This merges itself once CI passes**, because the change was reviewed in pesu-dev/skills. To hold it, convert it to a draft. If CI fails, it stays open; re-running CI until it passes merges it.
+          **This merges itself once CI passes**, because the change was reviewed in pesu-dev/skills. If CI fails, it stays open; re-running CI until it passes merges it. To hold it, convert it to a draft; once it is ready again, start the *Update agent skills* workflow by hand on \`dev\`.
 
-          The *Update agent skills* workflow opened this and updates it when pesu-dev/skills changes again, replacing anything pushed to its branch. Any changes in \`.github/agents/\` were generated from the skills' roles by \`scripts/sync_agents.py\`. It needs no version bump, because no image is built from the files it changes."
+          The workflow opened this and updates it when pesu-dev/skills changes again, replacing anything pushed to its branch. Any changes in \`.github/agents/\` were generated from the skills' roles by \`scripts/sync_agents.py\`. It needs no version bump, because no image is built from the files it changes."
 
           # The address with the bot's user ID is the one GitHub links to its account
           BOT_ID=$(gh api "users/${APP_SLUG}%5Bbot%5D" --jq .id)
@@ -165,8 +165,9 @@ jobs:
             echo "::notice::Opened ${URL}"
           fi
 
-      # --admin uses the app's place on the bypass list of dev's rules, for the approval and the merge queue. It would
-      # skip the required checks too, which is why the step above looked at them. Only the commit it looked at merges.
+      # The app is on the bypass list of dev's rules, so GitHub merges this at once, without the approval or the merge
+      # queue. It would not wait for the required checks either, which is why the script looked at them. Only the commit
+      # it looked at is merged: GitHub refuses if the pull request has another one by now.
       - name: Merge the pull request
         if: steps.current.outputs.merge == 'true'
         env:
@@ -175,5 +176,5 @@ jobs:
           HEAD_SHA: ${{ steps.current.outputs.head_sha }}
         run: |
           set -euo pipefail
-          gh pr merge "$NUMBER" --repo "$GITHUB_REPOSITORY" --squash --admin --match-head-commit "$HEAD_SHA"
+          gh api -X PUT "repos/${GITHUB_REPOSITORY}/pulls/${NUMBER}/merge" -f merge_method=squash -f sha="$HEAD_SHA" --jq .message
           echo "::notice::Merged pull request #${NUMBER}."
