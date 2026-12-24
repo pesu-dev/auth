@@ -8,9 +8,9 @@ be the next patch (MAJOR.MINOR.PATCH+1), the next minor (MAJOR.MINOR+1.0) or the
 reaches dev. Also checks that uv.lock records the same version, since bumping pyproject.toml without
 re-running ``uv lock`` leaves the lockfile stale.
 
-Dependabot's updates that touch only files no image is built from, the agent skills submodule in
-.agents/ and the Copilot agents generated from it in .github/, need no bump: the version identifies
-what is deployed, and they deploy nothing new.
+Updates by Dependabot and by the app behind .github/workflows/update_skills.yml that touch only files
+no image is built from, the agent skills submodule in .agents/ and the Copilot agents generated from
+it in .github/, need no bump: the version identifies what is deployed, and they deploy nothing new.
 """
 
 from __future__ import annotations
@@ -26,7 +26,8 @@ LOCK_VERSION_PATTERN = re.compile(
     r'^name = "pesu-auth"\nversion = "(?P<version>[^"]+)"',
     re.MULTILINE,
 )
-DEPENDABOT = "dependabot[bot]"
+# Dependabot, and the GitHub App that .github/workflows/update_skills.yml opens its pull requests as
+EXEMPT_BOTS = frozenset({"dependabot[bot]", "pesu-dev-gh-app[bot]"})
 # Nothing under these goes into the image, which is built from pyproject.toml, uv.lock, README.md and app/
 UNDEPLOYED_PATHS = (".agents/", ".github/")
 
@@ -72,7 +73,7 @@ def read_changed_files(path: Path) -> list[str]:
 def needs_bump(author: str | None, changed: list[str] | None) -> bool:
     """Decide whether a change must raise the version.
 
-    Every change does, except Dependabot's that touch only paths no image is built from. An unknown
+    Every change does, except an exempt bot's that touches only paths no image is built from. An unknown
     author or an unknown or empty list of paths counts as needing one, so a lookup that fails can
     only make the check stricter.
 
@@ -81,9 +82,9 @@ def needs_bump(author: str | None, changed: list[str] | None) -> bool:
         changed (list[str] | None): The paths the change touches, if known.
 
     Returns:
-        bool: False only for a Dependabot change that touches nothing deployed.
+        bool: False only for an exempt bot's change that touches nothing deployed.
     """
-    if author != DEPENDABOT or not changed:
+    if author not in EXEMPT_BOTS or not changed:
         return True
     return not all(path.startswith(UNDEPLOYED_PATHS) for path in changed)
 
@@ -165,7 +166,7 @@ def main() -> int:
 
     allowed = next_versions(parse_version(base_version))
     bump = next((kind for kind, version in allowed.items() if version == parse_version(head_version)), None)
-    # A Dependabot update that deploys nothing may leave the version alone, but any bump it makes is still checked
+    # A bot's update that deploys nothing may leave the version alone, but any bump it makes is still checked
     if bump is None and not (exempt and head_version == base_version):
         print(
             f"\n❌ The project version must go up by exactly one step from {base_version}, but this PR "
@@ -191,7 +192,7 @@ def main() -> int:
 
     if bump is None:
         print(
-            f"\n✅ No bump needed: this Dependabot update touches only {' and '.join(UNDEPLOYED_PATHS)},\n"
+            f"\n✅ No bump needed: this update by {args.author} touches only {' and '.join(UNDEPLOYED_PATHS)},\n"
             f"   which no image is built from, so {base_version} still identifies what is deployed.",
         )
         return 0

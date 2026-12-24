@@ -122,26 +122,35 @@ On Windows, turn on Developer Mode and run `git config --global core.symlinks tr
 so the links are checked out as links.
 
 Do not edit `AGENTS.md`, `.agents/` or `.claude/skills` here: open a pull request against
-pesu-dev/skills instead. Dependabot opens a pull request here to update the submodule when that
-repository changes.
+pesu-dev/skills instead. When one that changes its `auth/` folder merges, pesu-dev/skills starts the
+*Update agent skills* workflow (`.github/workflows/update_skills.yml`), which opens a pull request here
+that updates the submodule, or updates the one already open. A maintainer reviews and merges it. To
+start it by hand:
+
+```bash
+gh workflow run update_skills.yml --repo pesu-dev/auth --ref dev
+```
+
+Dependabot checks for updates on weekdays as well, in case that workflow did not run. If the workflow's
+pull request is still open by then, Dependabot opens a second one with the same update: merge either,
+and Dependabot closes its own once `dev` has the commit.
 
 In GitHub Copilot, each role (planner, implementer, reviewer and so on) is also a custom agent you
 can pick from the agent picker or assign an issue to. They live in `.github/agents/`, which is
-generated from the roles in the submodule: do not edit it by hand. When a submodule update adds,
-removes or changes a role's frontmatter, the `sync-agents` pre-commit hook fails until you
-regenerate them and commit the result:
+generated from the roles in the submodule: do not edit it by hand. When a submodule update adds or
+removes a role, or changes one's frontmatter, the `sync-agents` pre-commit hook fails until they are
+regenerated. The *Update agent skills* workflow does that in its pull request. In any other, run this
+and commit the result:
 
 ```bash
 uv run python scripts/sync_agents.py
 ```
 
-Dependabot's submodule pull requests cannot do that themselves. If one fails `sync-agents`, a
-maintainer can push the regenerated agents to Dependabot's branch, or anyone can open a pull request
-from a new branch that bumps the submodule to the same commit and regenerates the agents (with the
-usual version bump); Dependabot then closes its own.
+Dependabot's submodule pull requests cannot do that themselves. If one fails `sync-agents`, start the
+*Update agent skills* workflow and merge its pull request instead.
 
-Dependabot's submodule pull requests need no version bump, even with regenerated agents pushed to
-them: they change only `.agents/` and `.github/`, which no image is built from.
+Neither the workflow's nor Dependabot's submodule pull requests need a version bump, as long as they
+change only `.agents/` and `.github/`, which no image is built from. One you open yourself does.
 
 To hand an issue to Copilot's cloud agent, assign it here: the agent opens its pull request from a
 `copilot/` branch of this repository, which is a pull request like any other. A maintainer may need
@@ -195,10 +204,10 @@ locally:
 - **PR source checker:** verifies the PR comes from a branch of this repository (not a fork) other than `dev` or `main`,
   and targets `dev`. There is nothing to run; just open the PR that way.
 
-- **Version check:** verifies the version in `pyproject.toml` was bumped relative to `dev`, unless the change is a
-  Dependabot pull request that touches only `.agents/` and `.github/` (see [Coding agents](#coding-agents)). It
-  finds the pull request's author and changed files on every run, so this also holds in the merge queue and on the
-  push to `dev` after the merge. To run it for your own pull request:
+- **Version check:** verifies the version in `pyproject.toml` was bumped relative to `dev`, unless the pull request is
+  Dependabot's or the *Update agent skills* workflow's and touches only `.agents/` and `.github/` (see
+  [Coding agents](#coding-agents)). It finds the pull request's author and changed files on every run, so this also
+  holds in the merge queue and on the push to `dev` after the merge. To run it for your own pull request:
 
   ```bash
   git fetch origin
