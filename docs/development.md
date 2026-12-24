@@ -132,8 +132,10 @@ gh workflow run update_skills.yml --repo pesu-dev/auth --ref dev
 ```
 
 Dependabot checks for updates on weekdays as well, in case that workflow did not run. If the workflow's
-pull request is still open by then, Dependabot opens a second one with the same update: merge either,
-and Dependabot closes its own once `dev` has the commit.
+pull request is still open by then, Dependabot opens a second one with the same update. Merge the
+workflow's, and Dependabot closes its own once `dev` has the commit. If Dependabot's was merged first,
+start the workflow by hand: it rebuilds its pull request if there is a newer commit, and otherwise says
+there is nothing to do, and you can close the pull request.
 
 In GitHub Copilot, each role (planner, implementer, reviewer and so on) is also a custom agent you
 can pick from the agent picker or assign an issue to. They live in `.github/agents/`, which is

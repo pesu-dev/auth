@@ -1,6 +1,7 @@
 # Opens the pull request that moves the agent skills submodule, .agents/pesudev-skills, to pesu-dev/skills' latest
 # commit. pesu-dev/skills starts it when a merge to its main changes auth/, so the pull request is open minutes later;
-# it can also be started by hand on dev. Dependabot (.github/dependabot.yml) checks daily, for anything this misses.
+# it can also be started by hand on dev. Dependabot (.github/dependabot.yml) checks on weekdays, for anything this
+# misses.
 #
 # There is one pull request at a time, on one branch: a newer pesu-dev/skills commit updates it. Nobody else should
 # push to that branch, because the next run replaces it. The Version check needs no bump from these pull requests
@@ -88,9 +89,11 @@ jobs:
           PULLS="repos/${GITHUB_REPOSITORY}/pulls"
           NUMBER=$(gh api "${PULLS}?state=open&base=dev&head=${GITHUB_REPOSITORY_OWNER}:${BRANCH}" --jq '.[0].number // empty')
 
-          # Pushing again would dismiss an approval and rerun CI for nothing
-          if [ -n "$NUMBER" ] && git fetch --quiet --depth=1 origin "$BRANCH" &&
-            git diff --cached --quiet FETCH_HEAD -- "$SUBMODULE" .github/agents; then
+          # Pushing the same change again would dismiss an approval and rerun CI for nothing. The whole change is
+          # compared, not only the submodule's new commit: if dev's has moved since, the pull request conflicts and has
+          # to be rebuilt, and so does one that somebody else pushed to.
+          if [ -n "$NUMBER" ] && git fetch --quiet --depth=2 origin "$BRANCH" &&
+            [ "$(git diff FETCH_HEAD^ FETCH_HEAD)" = "$(git diff --cached)" ]; then
             echo "::notice::Pull request #${NUMBER} already has pesu-dev/skills ${NEW_SHA}."
             exit 0
           fi
