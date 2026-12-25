@@ -1,6 +1,6 @@
 [project]
 name = "pesu-auth"
-version = "5.34.0"
+version = "5.35.0"
 description = "A simple API to authenticate PESU credentials using PESU Academy."
 readme = "README.md"
 requires-python = ">=3.14"
@@ -61,6 +61,8 @@ exclude_also = ['if __name__ == "__main__":']
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
+# clients/ has tests of its own, which run in the client's environment
+testpaths = ["tests"]
 markers = [
     "secret_required: marks tests that require secrets or environment variables (e.g. TEST_PRN, TEST_PASSWORD)"
 ]

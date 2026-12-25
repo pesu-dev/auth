@@ -1,0 +1,63 @@
+name: Build client libraries
+
+# Generates the client libraries in clients/ from openapi.json, then checks, tests and builds each one. Generated code
+# is not committed, so this is where a change to the API that breaks a client shows.
+#
+# The build runs third-party code, so it gets a read-only token and no secrets.
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: Python client on ${{ matrix.python }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest Python the client supports, and the newest
+        python: [ "3.11", "3.15" ]
+    defaults:
+      run:
+        working-directory: clients/python
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v9.0.0
+        with:
+          python-version: ${{ matrix.python }}
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Generate the types
+        run: uv run python generate.py
+
+      - name: Check the types
+        run: uv run mypy
+
+      - name: Test the client
+        run: uv run pytest --cov
+
+      - name: Build the package
+        run: |
+          set -euo pipefail
+          # The client has the version of the service it is built from
+          uv version --frozen "$(uv version --short --frozen --project ../..)"
+          uv build --wheel
+
+      - name: Use the package from an empty environment
+        run: |
+          set -euo pipefail
+          uv run --isolated --no-project --with dist/*.whl python -I - <<'PYTHON'
+          from importlib.metadata import version
+          from pesu_auth_client import PesuAuth, Profile
+
+          PesuAuth().close()
+          print("pesu-auth-client", version("pesu-auth-client"), Profile(name="Asha"))
+          PYTHON

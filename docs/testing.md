@@ -42,7 +42,8 @@ Coverage is measured over every Python file outside `tests/` (`app/`, `scripts/`
 `.github/scripts/`), counting branches as well as lines, and the gate is **100%**. It is configured
 once, under `[tool.coverage]` in `pyproject.toml`, so the command above, the pre-commit hook and CI
 all enforce the same thing. Only the `if __name__ == "__main__":` line of a script is excluded; keep
-its logic in a function that a test can call.
+its logic in a function that a test can call. The client libraries in `clients/` have tests and a gate of
+their own (see [development.md](development.md#client-libraries)).
 
 > [!NOTE]
 > The pre-commit hook runs `python scripts/run_tests.py`, which uses the same underlying `pytest` runner.

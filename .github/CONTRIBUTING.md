@@ -118,6 +118,8 @@ How the submodule, its automatic updates and the generated agents work is descri
   branches, and the gate is **100%**.
 - When you change the API, regenerate `openapi.json` with `uv run python scripts/export_openapi.py` and commit it. Do not
   edit it by hand.
+- The client libraries in `clients/` are generated from `openapi.json` and checked by CI. If your change breaks one, fix
+  it in the same pull request ([how](../docs/development.md#client-libraries)).
 - Never let a unit test reach PESU Academy; use the fixtures in `tests/unit/conftest.py`.
 - CI runs the live tests on every pull request. If you have a PESU Academy account to test with, run them locally too
   before you push a change to how the service talks to PESU Academy.

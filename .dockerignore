@@ -31,6 +31,9 @@ tests/
 benchmark/
 scripts/
 
+# Client libraries, which call the service and are not part of it
+clients/
+
 # Editor / OS artifacts
 .vscode/
 .idea/

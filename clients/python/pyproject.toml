@@ -1,0 +1,79 @@
+[project]
+name = "pesu-auth-client"
+# A placeholder: .github/workflows/build_clients.yml sets it to the version of pesu-auth the client is built from
+version = "0.0.0"
+description = "Python client for pesu-auth, the API that signs in PES University students with their PESU Academy credentials."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "PESU Dev" }]
+classifiers = [
+    "Framework :: AsyncIO",
+    "Programming Language :: Python :: 3",
+    "Typing :: Typed",
+]
+dependencies = [
+    "httpx2>=2.13.1,<3",
+]
+
+[project.urls]
+Repository = "https://github.com/pesu-dev/auth"
+Documentation = "https://github.com/pesu-dev/auth/tree/dev/clients/python#readme"
+
+[dependency-groups]
+dev = [
+    "datamodel-code-generator>=0.116.0",
+    "mypy>=2.5.0",
+    "pytest>=9.1.1",
+    "pytest-cov>=7.1.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/pesu_auth_client"]
+# Git ignores the generated types, and hatchling leaves out what git ignores
+artifacts = ["src/pesu_auth_client/_models.py"]
+
+[tool.coverage.run]
+source = ["pesu_auth_client", "generate"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 100
+show_missing = true
+exclude_also = ['if __name__ == "__main__":', '@overload']
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.mypy]
+files = ["src", "tests", "generate.py"]
+# The oldest Python the client supports
+python_version = "3.11"
+strict = true
+# Module names come from these roots, as in the service, so that the tests are tests.*
+explicit_package_bases = true
+mypy_path = ["$MYPY_CONFIG_FILE_DIR/src", "$MYPY_CONFIG_FILE_DIR"]
+
+# As in the service's own tests, which leave annotations out
+[[tool.mypy.overrides]]
+module = ["tests.*"]
+disallow_untyped_defs = false
+disallow_incomplete_defs = false
+disallow_untyped_calls = false
+disallow_untyped_decorators = false
+check_untyped_defs = true
+
+[tool.ruff]
+extend = "../../pyproject.toml"
+target-version = "py311"
+src = ["src", "."]
+
+# The service's own exemption for tests covers only the tests/ next to its pyproject.toml
+[tool.ruff.lint.extend-per-file-ignores]
+"tests/**" = ["ANN", "D1"]

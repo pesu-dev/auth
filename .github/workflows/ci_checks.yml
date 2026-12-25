@@ -137,6 +137,11 @@ jobs:
       - name: Run tests with coverage
         run: uv run python scripts/run_tests.py
 
+  client_libraries:
+    name: Client libraries
+    needs: [pr_source_checker]
+    uses: ./.github/workflows/build_clients.yml
+
   pr_image_build:
     name: Build image on PR
     needs: [pr_source_checker]
@@ -285,6 +290,7 @@ jobs:
       - pr_source_checker
       - pre_commit
       - test_runner
+      - client_libraries
       - pr_image_build
       - container_checks
       - version_check
@@ -297,6 +303,7 @@ jobs:
             pr_source_checker=${{ needs.pr_source_checker.result }}
             pre_commit=${{ needs.pre_commit.result }}
             test_runner=${{ needs.test_runner.result }}
+            client_libraries=${{ needs.client_libraries.result }}
             pr_image_build=${{ needs.pr_image_build.result }}
             container_checks=${{ needs.container_checks.result }}
             version_check=${{ needs.version_check.result }}

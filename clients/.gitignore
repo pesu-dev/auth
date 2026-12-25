@@ -1,0 +1,5 @@
+# Generated from openapi.json by each client's generate command, so a change to the API needs no commit here
+_models.py
+
+# Built packages
+dist/

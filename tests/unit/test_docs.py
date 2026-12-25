@@ -60,5 +60,5 @@ def test_the_development_doc_lists_every_environment_variable(docs, repository_r
 def test_every_path_the_docs_name_exists(docs, repository_root):
     """The docs point at files and directories by path; a rename must not leave them pointing at nothing."""
     for page in docs.glob("*.md"):
-        for path in re.findall(r"`((?:app|tests|scripts|\.github|docs)/[^`<>*{} ]*)`", page.read_text()):
+        for path in re.findall(r"`((?:app|clients|tests|scripts|\.github|docs)/[^`<>*{} ]*)`", page.read_text()):
             assert (repository_root / path).exists(), f"{page.name} names {path}, which does not exist"

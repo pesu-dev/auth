@@ -226,6 +226,9 @@ locally:
     --head-pyproject pyproject.toml --head-lock uv.lock --base-ref dev
   ```
 
+- **Client libraries:** generates, checks, tests and builds the libraries in `clients/`, on the oldest and newest
+  version of Python each supports. [Client libraries](#client-libraries) has the commands.
+
 - **Build image on PR, and Container security & smoke test:** CI builds the image and checks that the container
   runs as UID 10001. It polls `/health` every second for up to 60 seconds, then waits up to another 60 seconds for
   Docker to report `healthy`. CI prints the container logs on failure and stops the container after either outcome.
@@ -276,6 +279,33 @@ the whole file, then stage it and finish the rebase or merge.
 The file has `0.0.0` in place of the version, because every pull request raises the version and would otherwise change the
 file. The running API reports its real version in `/openapi.json`.
 
+## Client libraries
+
+`clients/python` is a Python client for the API. It is a package of its own, with its own `pyproject.toml`, `uv.lock`
+and environment, and supports Python 3.11, which is older than what the service needs. Its types are generated from
+`openapi.json` into a file git ignores; the calls and the errors, in `_client.py` and `_errors.py`, are written by hand.
+
+A change to the API usually needs nothing here: CI generates the types again, and the *Client libraries* check fails if
+the change breaks a client. To run what it runs, which needs no credentials and never calls PESU Academy:
+
+```bash
+cd clients/python
+uv sync
+uv run python generate.py      # again after every change to openapi.json
+uv run mypy
+uv run pytest --cov            # the gate is 100% here too
+```
+
+The repository's own pre-commit hooks lint and format the client, but do not type-check or test it. When you change its
+dependencies, run `uv lock` in `clients/python`.
+
+- **Errors get their class from the HTTP status**, so a new error code needs no change. A new status does: add it to
+  `ERRORS_BY_STATUS`, and to the table in `test_each_documented_error_has_its_class`.
+- **Responses are not validated.** An installed client has to accept a field or a value the API adds later.
+- **The password must never end up in an error or a log.** An error the HTTP library raises holds the request, so the
+  client raises its own instead, without a reference to the original. Redirects are not followed.
+- The version stays `0.0.0` in the repository. The build sets it to the service's version.
+
 ## Adding an error type
 
 Subclass `PESUAcademyError` in `app/exceptions/`, with the status code and a fixed message as defaults, and raise it
@@ -286,7 +316,8 @@ callers branch on it, so it can never be renamed or reused. The existing handler
 response table, and add it to the error table in [architecture.md](architecture.md) and the `errors_total` row in
 [metrics.md](metrics.md). If it sets a header, as `Retry-After` on a `429` or `503`, document the header in the
 response's `headers` too. A status no route answered before also needs a name in `statusNames` in
-`app/templates/playground.html`, or the Explorer labels it only "Response".
+`app/templates/playground.html`, or the Explorer labels it only "Response", and a class in each
+[client library](#client-libraries), whose tests fail until it has one.
 
 ## Adding a profile field
 
