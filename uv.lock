@@ -1111,7 +1111,7 @@ wheels = [
 
 [[package]]
 name = "pesu-auth"
-version = "5.33.0"
+version = "5.34.0"
 source = { editable = "." }
 dependencies = [
     { name = "fastapi" },
