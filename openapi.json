@@ -121,7 +121,7 @@
         "type": "object"
       },
       "LatencyModel": {
-        "description": "Model representing aggregate request latency.",
+        "description": "Model representing the latency of one kind of request or call: its total, average, percentiles and buckets.",
         "properties": {
           "averageSeconds": {
             "anyOf": [
@@ -136,11 +136,64 @@
             "example": 0.5779,
             "title": "Mean Latency"
           },
+          "buckets": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "How many requests took at most each number of seconds, keyed by that number. Cumulative, so each count includes the ones before it, and \"+Inf\" is every request.",
+            "example": {
+              "+Inf": 773,
+              "0.4": 131,
+              "0.5": 393,
+              "0.6": 607
+            },
+            "title": "Latency Buckets",
+            "type": "object"
+          },
           "count": {
             "description": "Number of requests whose latency was recorded.",
             "example": 1284,
             "title": "Observation Count",
             "type": "integer"
+          },
+          "p50Seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Half of the requests took at most this many seconds. Estimated from `buckets`, as the other percentiles are, and null when nothing has been recorded yet.",
+            "example": 0.5141,
+            "title": "Median Latency"
+          },
+          "p95Seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "95% of the requests took at most this many seconds, or null when nothing has been recorded yet.",
+            "example": 0.9276,
+            "title": "95th Percentile Latency"
+          },
+          "p99Seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "99% of the requests took at most this many seconds, or null when nothing has been recorded yet. Never above 20, the highest bound in `buckets`.",
+            "example": 1.4458,
+            "title": "99th Percentile Latency"
           },
           "sumSeconds": {
             "description": "Cumulative seconds spent answering requests.",
@@ -151,7 +204,8 @@
         },
         "required": [
           "sumSeconds",
-          "count"
+          "count",
+          "buckets"
         ],
         "title": "LatencyModel",
         "type": "object"
@@ -172,6 +226,14 @@
             "$ref": "#/components/schemas/AuthenticationCountsModel",
             "description": "Authentication requests received, split by whether profile data was requested.",
             "title": "Authentication Counts"
+          },
+          "authenticationLatency": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/LatencyModel"
+            },
+            "description": "How long successful logins took, from the validated request to PESU Academy's last answer, keyed by whether profile data was requested: \"true\" or \"false\". Failed logins are not in it.",
+            "title": "Authentication Latency",
+            "type": "object"
           },
           "authenticationResults": {
             "additionalProperties": {
@@ -374,6 +436,7 @@
           "failuresByFault",
           "validationErrorsByField",
           "authenticationResults",
+          "authenticationLatency",
           "profileFieldFiltering",
           "profileParseErrors",
           "upstream",
@@ -1525,6 +1588,60 @@
                     "withProfile": 134,
                     "withoutProfile": 640
                   },
+                  "authenticationLatency": {
+                    "false": {
+                      "averageSeconds": 0.5421940928270043,
+                      "buckets": {
+                        "+Inf": 474,
+                        "0.005": 0,
+                        "0.025": 0,
+                        "0.1": 0,
+                        "0.2": 0,
+                        "0.3": 7,
+                        "0.4": 78,
+                        "0.5": 237,
+                        "0.6": 368,
+                        "0.8": 443,
+                        "1": 464,
+                        "1.5": 472,
+                        "10": 474,
+                        "2.5": 474,
+                        "20": 474,
+                        "5": 474
+                      },
+                      "count": 474,
+                      "p50Seconds": 0.5,
+                      "p95Seconds": 0.8695238095238091,
+                      "p99Seconds": 1.3287499999999994,
+                      "sumSeconds": 257.0
+                    },
+                    "true": {
+                      "averageSeconds": 0.8323076923076923,
+                      "buckets": {
+                        "+Inf": 130,
+                        "0.005": 0,
+                        "0.025": 0,
+                        "0.1": 0,
+                        "0.2": 0,
+                        "0.3": 0,
+                        "0.4": 0,
+                        "0.5": 6,
+                        "0.6": 25,
+                        "0.8": 71,
+                        "1": 109,
+                        "1.5": 126,
+                        "10": 130,
+                        "2.5": 130,
+                        "20": 130,
+                        "5": 130
+                      },
+                      "count": 130,
+                      "p50Seconds": 0.773913043478261,
+                      "p95Seconds": 1.4264705882352942,
+                      "p99Seconds": 2.174999999999997,
+                      "sumSeconds": 108.2
+                    }
+                  },
                   "authenticationResults": {
                     "failure": 169,
                     "success": 604
@@ -1545,9 +1662,30 @@
                     "created": 774
                   },
                   "latency": {
-                    "averageSeconds": 1.2874208885424785,
+                    "averageSeconds": 0.37627513639906474,
+                    "buckets": {
+                      "+Inf": 1283,
+                      "0.005": 505,
+                      "0.025": 510,
+                      "0.1": 510,
+                      "0.2": 510,
+                      "0.3": 520,
+                      "0.4": 629,
+                      "0.5": 849,
+                      "0.6": 1041,
+                      "0.8": 1181,
+                      "1": 1246,
+                      "1.5": 1273,
+                      "10": 1280,
+                      "2.5": 1280,
+                      "20": 1283,
+                      "5": 1280
+                    },
                     "count": 1283,
-                    "sumSeconds": 1651.761
+                    "p50Seconds": 0.4056818181818182,
+                    "p95Seconds": 0.9164615384615382,
+                    "p99Seconds": 1.4475925925925939,
+                    "sumSeconds": 482.761
                   },
                   "lifespanEvents": {
                     "startup": 1
@@ -1570,7 +1708,28 @@
                     "GET /": {
                       "latency": {
                         "averageSeconds": 0.01,
+                        "buckets": {
+                          "+Inf": 8,
+                          "0.005": 3,
+                          "0.025": 8,
+                          "0.1": 8,
+                          "0.2": 8,
+                          "0.3": 8,
+                          "0.4": 8,
+                          "0.5": 8,
+                          "0.6": 8,
+                          "0.8": 8,
+                          "1": 8,
+                          "1.5": 8,
+                          "10": 8,
+                          "2.5": 8,
+                          "20": 8,
+                          "5": 8
+                        },
                         "count": 8,
+                        "p50Seconds": 0.009000000000000001,
+                        "p95Seconds": 0.0234,
+                        "p99Seconds": 0.02468,
                         "sumSeconds": 0.08
                       },
                       "requests": 8
@@ -1578,7 +1737,28 @@
                     "GET /health": {
                       "latency": {
                         "averageSeconds": 0.0013675496688741722,
+                        "buckets": {
+                          "+Inf": 302,
+                          "0.005": 302,
+                          "0.025": 302,
+                          "0.1": 302,
+                          "0.2": 302,
+                          "0.3": 302,
+                          "0.4": 302,
+                          "0.5": 302,
+                          "0.6": 302,
+                          "0.8": 302,
+                          "1": 302,
+                          "1.5": 302,
+                          "10": 302,
+                          "2.5": 302,
+                          "20": 302,
+                          "5": 302
+                        },
                         "count": 302,
+                        "p50Seconds": 0.0025,
+                        "p95Seconds": 0.00475,
+                        "p99Seconds": 0.00495,
                         "sumSeconds": 0.413
                       },
                       "requests": 302
@@ -1586,7 +1766,28 @@
                     "GET /metrics": {
                       "latency": {
                         "averageSeconds": 0.002,
+                        "buckets": {
+                          "+Inf": 180,
+                          "0.005": 180,
+                          "0.025": 180,
+                          "0.1": 180,
+                          "0.2": 180,
+                          "0.3": 180,
+                          "0.4": 180,
+                          "0.5": 180,
+                          "0.6": 180,
+                          "0.8": 180,
+                          "1": 180,
+                          "1.5": 180,
+                          "10": 180,
+                          "2.5": 180,
+                          "20": 180,
+                          "5": 180
+                        },
                         "count": 180,
+                        "p50Seconds": 0.0025,
+                        "p95Seconds": 0.00475,
+                        "p99Seconds": 0.00495,
                         "sumSeconds": 0.36
                       },
                       "requests": 180
@@ -1594,16 +1795,58 @@
                     "GET /readme": {
                       "latency": {
                         "averageSeconds": 0.001,
+                        "buckets": {
+                          "+Inf": 8,
+                          "0.005": 8,
+                          "0.025": 8,
+                          "0.1": 8,
+                          "0.2": 8,
+                          "0.3": 8,
+                          "0.4": 8,
+                          "0.5": 8,
+                          "0.6": 8,
+                          "0.8": 8,
+                          "1": 8,
+                          "1.5": 8,
+                          "10": 8,
+                          "2.5": 8,
+                          "20": 8,
+                          "5": 8
+                        },
                         "count": 8,
+                        "p50Seconds": 0.0025,
+                        "p95Seconds": 0.00475,
+                        "p99Seconds": 0.00495,
                         "sumSeconds": 0.008
                       },
                       "requests": 8
                     },
                     "POST /authenticate": {
                       "latency": {
-                        "averageSeconds": 2.1030573248407642,
+                        "averageSeconds": 0.6138853503184714,
+                        "buckets": {
+                          "+Inf": 785,
+                          "0.005": 12,
+                          "0.025": 12,
+                          "0.1": 12,
+                          "0.2": 12,
+                          "0.3": 22,
+                          "0.4": 131,
+                          "0.5": 351,
+                          "0.6": 543,
+                          "0.8": 683,
+                          "1": 748,
+                          "1.5": 775,
+                          "10": 782,
+                          "2.5": 782,
+                          "20": 785,
+                          "5": 782
+                        },
                         "count": 785,
-                        "sumSeconds": 1650.9
+                        "p50Seconds": 0.5216145833333333,
+                        "p95Seconds": 0.9930769230769231,
+                        "p99Seconds": 1.8071428571428538,
+                        "sumSeconds": 481.9
                       },
                       "requests": 786
                     }
@@ -1623,9 +1866,30 @@
                       "cancelled": 0,
                       "error": 2,
                       "latency": {
-                        "averageSeconds": 2.0526520051746444,
+                        "averageSeconds": 0.5598965071151358,
+                        "buckets": {
+                          "+Inf": 773,
+                          "0.005": 0,
+                          "0.025": 0,
+                          "0.1": 0,
+                          "0.2": 0,
+                          "0.3": 12,
+                          "0.4": 130,
+                          "0.5": 392,
+                          "0.6": 606,
+                          "0.8": 724,
+                          "1": 755,
+                          "1.5": 767,
+                          "10": 771,
+                          "2.5": 771,
+                          "20": 773,
+                          "5": 771
+                        },
                         "count": 773,
-                        "sumSeconds": 1586.7
+                        "p50Seconds": 0.49790076335877864,
+                        "p95Seconds": 0.8667741935483866,
+                        "p99Seconds": 1.4279166666666658,
+                        "sumSeconds": 432.8
                       },
                       "responsesByStatus": {
                         "200": 611,
@@ -1637,9 +1901,30 @@
                       "cancelled": 0,
                       "error": 1,
                       "latency": {
-                        "averageSeconds": 0.4,
+                        "averageSeconds": 0.35563909774436087,
+                        "buckets": {
+                          "+Inf": 133,
+                          "0.005": 0,
+                          "0.025": 0,
+                          "0.1": 0,
+                          "0.2": 21,
+                          "0.3": 89,
+                          "0.4": 118,
+                          "0.5": 127,
+                          "0.6": 130,
+                          "0.8": 132,
+                          "1": 132,
+                          "1.5": 132,
+                          "10": 132,
+                          "2.5": 132,
+                          "20": 133,
+                          "5": 132
+                        },
                         "count": 133,
-                        "sumSeconds": 53.2
+                        "p50Seconds": 0.26691176470588235,
+                        "p95Seconds": 0.4927777777777777,
+                        "p99Seconds": 0.7669999999999988,
+                        "sumSeconds": 47.3
                       },
                       "responsesByStatus": {
                         "200": 130,
@@ -1663,7 +1948,7 @@
                 }
               },
               "text/plain": {
-                "example": "# HELP pesu_auth_requests_total HTTP requests received.\n# TYPE pesu_auth_requests_total counter\npesu_auth_requests_total 1284\n# HELP pesu_auth_requests_success_total HTTP requests answered with a status below 400.\n# TYPE pesu_auth_requests_success_total counter\npesu_auth_requests_success_total 1102\n# HELP pesu_auth_requests_failed_total HTTP requests answered with a status of 400 or above.\n# TYPE pesu_auth_requests_failed_total counter\npesu_auth_requests_failed_total 181\n# HELP pesu_auth_responses_total HTTP responses, by status code.\n# TYPE pesu_auth_responses_total counter\npesu_auth_responses_total{status=\"200\"} 1094\n# HELP pesu_auth_route_requests_total HTTP requests, by matched route and method.\n# TYPE pesu_auth_route_requests_total counter\npesu_auth_route_requests_total{method=\"GET\",route=\"/\"} 8\n# HELP pesu_auth_errors_total Errors rendered by an exception handler, by exception class.\n# TYPE pesu_auth_errors_total counter\npesu_auth_errors_total{type=\"AuthenticationError\"} 160\n# HELP pesu_auth_authentication_requests_total Authentication requests, by whether profile data was requested.\n# TYPE pesu_auth_authentication_requests_total counter\npesu_auth_authentication_requests_total{profile=\"false\"} 640\n# HELP pesu_auth_authentication_results_total Authentication attempts, by outcome. errors_total says why one failed.\n# TYPE pesu_auth_authentication_results_total counter\npesu_auth_authentication_results_total{result=\"failure\"} 169\n# HELP pesu_auth_profile_field_filtering_total Profile fetches, by whether the caller narrowed the fields returned.\n# TYPE pesu_auth_profile_field_filtering_total counter\npesu_auth_profile_field_filtering_total{enabled=\"false\"} 90\n# HELP pesu_auth_profile_parse_errors_total Profile problems, keyed by what was missing, unreadable or unmapped.\n# TYPE pesu_auth_profile_parse_errors_total counter\npesu_auth_profile_parse_errors_total{reason=\"unknown_campus_code\"} 3\n# HELP pesu_auth_validation_errors_total Request validation failures, by the field that failed.\n# TYPE pesu_auth_validation_errors_total counter\npesu_auth_validation_errors_total{field=\"password\"} 4\n# HELP pesu_auth_failures_total Failed requests, by whose fault it was: the caller's (4xx) or ours (5xx).\n# TYPE pesu_auth_failures_total counter\npesu_auth_failures_total{fault=\"client\"} 172\n# HELP pesu_auth_request_latency_seconds Seconds from receiving a request to starting its response.\n# TYPE pesu_auth_request_latency_seconds summary\npesu_auth_request_latency_seconds_sum 1651.761\npesu_auth_request_latency_seconds_count 1283\n# HELP pesu_auth_route_latency_seconds Seconds from receiving a request to starting its response, by route.\n# TYPE pesu_auth_route_latency_seconds summary\npesu_auth_route_latency_seconds_sum{method=\"GET\",route=\"/\"} 0.08\npesu_auth_route_latency_seconds_count{method=\"GET\",route=\"/\"} 8\n# HELP pesu_auth_upstream_requests_total Requests made to PESU Academy, by operation and outcome.\n# TYPE pesu_auth_upstream_requests_total counter\npesu_auth_upstream_requests_total{operation=\"login\",outcome=\"error\"} 2\n# HELP pesu_auth_upstream_responses_total Responses from PESU Academy, by operation and status code.\n# TYPE pesu_auth_upstream_responses_total counter\npesu_auth_upstream_responses_total{operation=\"login\",status=\"200\"} 611\n# HELP pesu_auth_upstream_latency_seconds Seconds spent waiting on PESU Academy, by operation.\n# TYPE pesu_auth_upstream_latency_seconds summary\npesu_auth_upstream_latency_seconds_sum{operation=\"login\"} 1586.7\npesu_auth_upstream_latency_seconds_count{operation=\"login\"} 773\n# HELP pesu_auth_upstream_circuit_state Circuit breaker per call to PESU Academy: 0 closed, 1 half-open, 2 open.\n# TYPE pesu_auth_upstream_circuit_state gauge\npesu_auth_upstream_circuit_state{operation=\"login\"} 0\npesu_auth_upstream_circuit_state{operation=\"profile_fetch\"} 0\n# HELP pesu_auth_http_clients_total Upstream HTTP client lifecycle. created minus closed is how many are still open.\n# TYPE pesu_auth_http_clients_total counter\npesu_auth_http_clients_total{event=\"closed\"} 773\n# HELP pesu_auth_lifespan_events_total Application lifespan events, by kind.\n# TYPE pesu_auth_lifespan_events_total counter\npesu_auth_lifespan_events_total{event=\"startup\"} 1\n# HELP pesu_auth_requests_in_flight Requests received but not yet answered.\n# TYPE pesu_auth_requests_in_flight gauge\npesu_auth_requests_in_flight 1\n# HELP pesu_auth_process_start_time_seconds Start time of the process since the Unix epoch, in seconds.\n# TYPE pesu_auth_process_start_time_seconds gauge\npesu_auth_process_start_time_seconds 1757660400.12\n",
+                "example": "# HELP pesu_auth_requests_total HTTP requests received.\n# TYPE pesu_auth_requests_total counter\npesu_auth_requests_total 1284\n# HELP pesu_auth_requests_success_total HTTP requests answered with a status below 400.\n# TYPE pesu_auth_requests_success_total counter\npesu_auth_requests_success_total 1102\n# HELP pesu_auth_requests_failed_total HTTP requests answered with a status of 400 or above.\n# TYPE pesu_auth_requests_failed_total counter\npesu_auth_requests_failed_total 181\n# HELP pesu_auth_responses_total HTTP responses, by status code.\n# TYPE pesu_auth_responses_total counter\npesu_auth_responses_total{status=\"200\"} 1094\n# HELP pesu_auth_route_requests_total HTTP requests, by matched route and method.\n# TYPE pesu_auth_route_requests_total counter\npesu_auth_route_requests_total{method=\"GET\",route=\"/\"} 8\n# HELP pesu_auth_errors_total Errors rendered by an exception handler, by exception class.\n# TYPE pesu_auth_errors_total counter\npesu_auth_errors_total{type=\"AuthenticationError\"} 160\n# HELP pesu_auth_authentication_requests_total Authentication requests, by whether profile data was requested.\n# TYPE pesu_auth_authentication_requests_total counter\npesu_auth_authentication_requests_total{profile=\"false\"} 640\n# HELP pesu_auth_authentication_results_total Authentication attempts, by outcome. errors_total says why one failed.\n# TYPE pesu_auth_authentication_results_total counter\npesu_auth_authentication_results_total{result=\"failure\"} 169\n# HELP pesu_auth_authentication_latency_seconds Seconds a successful login took, by whether it asked for the profile.\n# TYPE pesu_auth_authentication_latency_seconds histogram\npesu_auth_authentication_latency_seconds_bucket{le=\"0.005\",profile=\"false\"} 0\npesu_auth_authentication_latency_seconds_bucket{le=\"0.025\",profile=\"false\"} 0\npesu_auth_authentication_latency_seconds_bucket{le=\"0.1\",profile=\"false\"} 0\npesu_auth_authentication_latency_seconds_bucket{le=\"0.2\",profile=\"false\"} 0\npesu_auth_authentication_latency_seconds_bucket{le=\"0.3\",profile=\"false\"} 7\npesu_auth_authentication_latency_seconds_bucket{le=\"0.4\",profile=\"false\"} 78\npesu_auth_authentication_latency_seconds_bucket{le=\"0.5\",profile=\"false\"} 237\npesu_auth_authentication_latency_seconds_bucket{le=\"0.6\",profile=\"false\"} 368\npesu_auth_authentication_latency_seconds_bucket{le=\"0.8\",profile=\"false\"} 443\npesu_auth_authentication_latency_seconds_bucket{le=\"1\",profile=\"false\"} 464\npesu_auth_authentication_latency_seconds_bucket{le=\"1.5\",profile=\"false\"} 472\npesu_auth_authentication_latency_seconds_bucket{le=\"2.5\",profile=\"false\"} 474\npesu_auth_authentication_latency_seconds_bucket{le=\"5\",profile=\"false\"} 474\npesu_auth_authentication_latency_seconds_bucket{le=\"10\",profile=\"false\"} 474\npesu_auth_authentication_latency_seconds_bucket{le=\"20\",profile=\"false\"} 474\npesu_auth_authentication_latency_seconds_bucket{le=\"+Inf\",profile=\"false\"} 474\npesu_auth_authentication_latency_seconds_sum{profile=\"false\"} 257\npesu_auth_authentication_latency_seconds_count{profile=\"false\"} 474\n# HELP pesu_auth_profile_field_filtering_total Profile fetches, by whether the caller narrowed the fields returned.\n# TYPE pesu_auth_profile_field_filtering_total counter\npesu_auth_profile_field_filtering_total{enabled=\"false\"} 90\n# HELP pesu_auth_profile_parse_errors_total Profile problems, keyed by what was missing, unreadable or unmapped.\n# TYPE pesu_auth_profile_parse_errors_total counter\npesu_auth_profile_parse_errors_total{reason=\"unknown_campus_code\"} 3\n# HELP pesu_auth_validation_errors_total Request validation failures, by the field that failed.\n# TYPE pesu_auth_validation_errors_total counter\npesu_auth_validation_errors_total{field=\"password\"} 4\n# HELP pesu_auth_failures_total Failed requests, by whose fault it was: the caller's (4xx) or ours (5xx).\n# TYPE pesu_auth_failures_total counter\npesu_auth_failures_total{fault=\"client\"} 172\n# HELP pesu_auth_request_latency_seconds Seconds from receiving a request to starting its response.\n# TYPE pesu_auth_request_latency_seconds histogram\npesu_auth_request_latency_seconds_bucket{le=\"0.005\"} 505\npesu_auth_request_latency_seconds_bucket{le=\"0.025\"} 510\npesu_auth_request_latency_seconds_bucket{le=\"0.1\"} 510\npesu_auth_request_latency_seconds_bucket{le=\"0.2\"} 510\npesu_auth_request_latency_seconds_bucket{le=\"0.3\"} 520\npesu_auth_request_latency_seconds_bucket{le=\"0.4\"} 629\npesu_auth_request_latency_seconds_bucket{le=\"0.5\"} 849\npesu_auth_request_latency_seconds_bucket{le=\"0.6\"} 1041\npesu_auth_request_latency_seconds_bucket{le=\"0.8\"} 1181\npesu_auth_request_latency_seconds_bucket{le=\"1\"} 1246\npesu_auth_request_latency_seconds_bucket{le=\"1.5\"} 1273\npesu_auth_request_latency_seconds_bucket{le=\"2.5\"} 1280\npesu_auth_request_latency_seconds_bucket{le=\"5\"} 1280\npesu_auth_request_latency_seconds_bucket{le=\"10\"} 1280\npesu_auth_request_latency_seconds_bucket{le=\"20\"} 1283\npesu_auth_request_latency_seconds_bucket{le=\"+Inf\"} 1283\npesu_auth_request_latency_seconds_sum 482.761\npesu_auth_request_latency_seconds_count 1283\n# HELP pesu_auth_route_latency_seconds Seconds from receiving a request to starting its response, by route.\n# TYPE pesu_auth_route_latency_seconds histogram\npesu_auth_route_latency_seconds_bucket{le=\"0.005\",method=\"POST\",route=\"/authenticate\"} 12\npesu_auth_route_latency_seconds_bucket{le=\"0.025\",method=\"POST\",route=\"/authenticate\"} 12\npesu_auth_route_latency_seconds_bucket{le=\"0.1\",method=\"POST\",route=\"/authenticate\"} 12\npesu_auth_route_latency_seconds_bucket{le=\"0.2\",method=\"POST\",route=\"/authenticate\"} 12\npesu_auth_route_latency_seconds_bucket{le=\"0.3\",method=\"POST\",route=\"/authenticate\"} 22\npesu_auth_route_latency_seconds_bucket{le=\"0.4\",method=\"POST\",route=\"/authenticate\"} 131\npesu_auth_route_latency_seconds_bucket{le=\"0.5\",method=\"POST\",route=\"/authenticate\"} 351\npesu_auth_route_latency_seconds_bucket{le=\"0.6\",method=\"POST\",route=\"/authenticate\"} 543\npesu_auth_route_latency_seconds_bucket{le=\"0.8\",method=\"POST\",route=\"/authenticate\"} 683\npesu_auth_route_latency_seconds_bucket{le=\"1\",method=\"POST\",route=\"/authenticate\"} 748\npesu_auth_route_latency_seconds_bucket{le=\"1.5\",method=\"POST\",route=\"/authenticate\"} 775\npesu_auth_route_latency_seconds_bucket{le=\"2.5\",method=\"POST\",route=\"/authenticate\"} 782\npesu_auth_route_latency_seconds_bucket{le=\"5\",method=\"POST\",route=\"/authenticate\"} 782\npesu_auth_route_latency_seconds_bucket{le=\"10\",method=\"POST\",route=\"/authenticate\"} 782\npesu_auth_route_latency_seconds_bucket{le=\"20\",method=\"POST\",route=\"/authenticate\"} 785\npesu_auth_route_latency_seconds_bucket{le=\"+Inf\",method=\"POST\",route=\"/authenticate\"} 785\npesu_auth_route_latency_seconds_sum{method=\"POST\",route=\"/authenticate\"} 481.9\npesu_auth_route_latency_seconds_count{method=\"POST\",route=\"/authenticate\"} 785\n# HELP pesu_auth_upstream_requests_total Requests made to PESU Academy, by operation and outcome.\n# TYPE pesu_auth_upstream_requests_total counter\npesu_auth_upstream_requests_total{operation=\"login\",outcome=\"error\"} 2\n# HELP pesu_auth_upstream_responses_total Responses from PESU Academy, by operation and status code.\n# TYPE pesu_auth_upstream_responses_total counter\npesu_auth_upstream_responses_total{operation=\"login\",status=\"200\"} 611\n# HELP pesu_auth_upstream_latency_seconds Seconds spent waiting on PESU Academy, by operation.\n# TYPE pesu_auth_upstream_latency_seconds histogram\npesu_auth_upstream_latency_seconds_bucket{le=\"0.005\",operation=\"login\"} 0\npesu_auth_upstream_latency_seconds_bucket{le=\"0.025\",operation=\"login\"} 0\npesu_auth_upstream_latency_seconds_bucket{le=\"0.1\",operation=\"login\"} 0\npesu_auth_upstream_latency_seconds_bucket{le=\"0.2\",operation=\"login\"} 0\npesu_auth_upstream_latency_seconds_bucket{le=\"0.3\",operation=\"login\"} 12\npesu_auth_upstream_latency_seconds_bucket{le=\"0.4\",operation=\"login\"} 130\npesu_auth_upstream_latency_seconds_bucket{le=\"0.5\",operation=\"login\"} 392\npesu_auth_upstream_latency_seconds_bucket{le=\"0.6\",operation=\"login\"} 606\npesu_auth_upstream_latency_seconds_bucket{le=\"0.8\",operation=\"login\"} 724\npesu_auth_upstream_latency_seconds_bucket{le=\"1\",operation=\"login\"} 755\npesu_auth_upstream_latency_seconds_bucket{le=\"1.5\",operation=\"login\"} 767\npesu_auth_upstream_latency_seconds_bucket{le=\"2.5\",operation=\"login\"} 771\npesu_auth_upstream_latency_seconds_bucket{le=\"5\",operation=\"login\"} 771\npesu_auth_upstream_latency_seconds_bucket{le=\"10\",operation=\"login\"} 771\npesu_auth_upstream_latency_seconds_bucket{le=\"20\",operation=\"login\"} 773\npesu_auth_upstream_latency_seconds_bucket{le=\"+Inf\",operation=\"login\"} 773\npesu_auth_upstream_latency_seconds_sum{operation=\"login\"} 432.8\npesu_auth_upstream_latency_seconds_count{operation=\"login\"} 773\n# HELP pesu_auth_upstream_circuit_state Circuit breaker per call to PESU Academy: 0 closed, 1 half-open, 2 open.\n# TYPE pesu_auth_upstream_circuit_state gauge\npesu_auth_upstream_circuit_state{operation=\"login\"} 0\npesu_auth_upstream_circuit_state{operation=\"profile_fetch\"} 0\n# HELP pesu_auth_http_clients_total Upstream HTTP client lifecycle. created minus closed is how many are still open.\n# TYPE pesu_auth_http_clients_total counter\npesu_auth_http_clients_total{event=\"closed\"} 773\n# HELP pesu_auth_lifespan_events_total Application lifespan events, by kind.\n# TYPE pesu_auth_lifespan_events_total counter\npesu_auth_lifespan_events_total{event=\"startup\"} 1\n# HELP pesu_auth_requests_in_flight Requests received but not yet answered.\n# TYPE pesu_auth_requests_in_flight gauge\npesu_auth_requests_in_flight 1\n# HELP pesu_auth_process_start_time_seconds Start time of the process since the Unix epoch, in seconds.\n# TYPE pesu_auth_process_start_time_seconds gauge\npesu_auth_process_start_time_seconds 1757660400.12\n",
                 "schema": {
                   "type": "string"
                 }

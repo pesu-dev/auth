@@ -1,7 +1,20 @@
 """Custom docs for the /metrics PESUAuth endpoint."""
 
+from typing import Any
+
 from app.docs.base import ApiDocs
+from app.metrics.collector import (
+    AUTHENTICATION_LATENCY,
+    REQUEST_LATENCY,
+    ROUTE_LATENCY,
+    UPSTREAM_LATENCY,
+    LabelKey,
+    MetricFamily,
+    MetricsSnapshot,
+)
+from app.metrics.prometheus import render_histogram
 from app.models import ErrorResponseModel, MetricsModel
+from app.models.metrics import LatencyModel
 
 _INTERNAL_SERVER_ERROR = {
     "description": "Internal Server Error.",
@@ -18,9 +31,84 @@ _INTERNAL_SERVER_ERROR = {
     },
 }
 
-# One sample per family, so every metric is represented without pasting the whole payload into a
+# Every latency in both examples: its sum, and how many requests fell in each bucket. The averages, percentiles and
+# cumulative buckets are worked out from these by the code that serves them, so they cannot disagree.
+_LATENCIES: dict[str, dict[LabelKey, tuple[float, tuple[int, ...]]]] = {
+    REQUEST_LATENCY.name: {
+        (): (482.761, (505, 5, 0, 0, 10, 109, 220, 192, 140, 65, 27, 7, 0, 0, 3, 0)),
+    },
+    ROUTE_LATENCY.name: {
+        (("method", "GET"), ("route", "/")): (0.08, (3, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)),
+        (("method", "GET"), ("route", "/health")): (0.413, (302, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)),
+        (("method", "GET"), ("route", "/metrics")): (0.36, (180, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)),
+        (("method", "GET"), ("route", "/readme")): (0.008, (8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)),
+        (("method", "POST"), ("route", "/authenticate")): (
+            481.9,
+            (12, 0, 0, 0, 10, 109, 220, 192, 140, 65, 27, 7, 0, 0, 3, 0),
+        ),
+    },
+    AUTHENTICATION_LATENCY.name: {
+        (("profile", "false"),): (257.0, (0, 0, 0, 0, 7, 71, 159, 131, 75, 21, 8, 2, 0, 0, 0, 0)),
+        (("profile", "true"),): (108.2, (0, 0, 0, 0, 0, 0, 6, 19, 46, 38, 17, 4, 0, 0, 0, 0)),
+    },
+    UPSTREAM_LATENCY.name: {
+        (("operation", "login"),): (432.8, (0, 0, 0, 0, 12, 118, 262, 214, 118, 31, 12, 4, 0, 0, 2, 0)),
+        (("operation", "profile_fetch"),): (47.3, (0, 0, 0, 21, 68, 29, 9, 3, 2, 0, 0, 0, 0, 0, 1, 0)),
+    },
+}
+
+
+def _snapshot(name: str, labels: dict[str, str]) -> MetricsSnapshot:
+    """Build a snapshot holding one latency of the examples.
+
+    Args:
+        name (str): The histogram family's name.
+        labels (dict[str, str]): The label set.
+
+    Returns:
+        MetricsSnapshot: A snapshot with nothing else in it.
+    """
+    key = tuple(sorted(labels.items()))
+    total, counts = _LATENCIES[name][key]
+    return MetricsSnapshot(
+        start_time=0.0,
+        uptime_seconds=0.0,
+        values={f"{name}_sum": {key: total}, f"{name}_count": {key: float(sum(counts))}},
+        bucket_counts={name: {key: counts}},
+    )
+
+
+def _latency(family: MetricFamily, **labels: str) -> dict[str, Any]:
+    """Build one latency object of the JSON example.
+
+    Args:
+        family (MetricFamily): The histogram family.
+        **labels (str): The label set.
+
+    Returns:
+        dict[str, Any]: The object, as the endpoint returns it.
+    """
+    return LatencyModel.from_snapshot(_snapshot(family.name, labels), family.name, **labels).model_dump(by_alias=True)
+
+
+def _histogram(family: MetricFamily, **labels: str) -> str:
+    """Build the sample lines of one histogram of the Prometheus example.
+
+    Args:
+        family (MetricFamily): The histogram family.
+        **labels (str): The label set.
+
+    Returns:
+        str: The lines, as the endpoint returns them, newline terminated.
+    """
+    return "".join(f"{line}\n" for line in render_histogram(_snapshot(family.name, labels), family.name))
+
+
+# One label set per family, so every metric is represented without pasting the whole payload into a
 # Swagger dropdown. A real response repeats each labelled family once per label set.
-_PROMETHEUS_EXAMPLE = """# HELP pesu_auth_requests_total HTTP requests received.
+_PROMETHEUS_EXAMPLE = (
+    """\
+# HELP pesu_auth_requests_total HTTP requests received.
 # TYPE pesu_auth_requests_total counter
 pesu_auth_requests_total 1284
 # HELP pesu_auth_requests_success_total HTTP requests answered with a status below 400.
@@ -44,6 +132,11 @@ pesu_auth_authentication_requests_total{profile="false"} 640
 # HELP pesu_auth_authentication_results_total Authentication attempts, by outcome. errors_total says why one failed.
 # TYPE pesu_auth_authentication_results_total counter
 pesu_auth_authentication_results_total{result="failure"} 169
+# HELP pesu_auth_authentication_latency_seconds Seconds a successful login took, by whether it asked for the profile.
+# TYPE pesu_auth_authentication_latency_seconds histogram
+"""
+    + _histogram(AUTHENTICATION_LATENCY, profile="false")
+    + """\
 # HELP pesu_auth_profile_field_filtering_total Profile fetches, by whether the caller narrowed the fields returned.
 # TYPE pesu_auth_profile_field_filtering_total counter
 pesu_auth_profile_field_filtering_total{enabled="false"} 90
@@ -57,13 +150,15 @@ pesu_auth_validation_errors_total{field="password"} 4
 # TYPE pesu_auth_failures_total counter
 pesu_auth_failures_total{fault="client"} 172
 # HELP pesu_auth_request_latency_seconds Seconds from receiving a request to starting its response.
-# TYPE pesu_auth_request_latency_seconds summary
-pesu_auth_request_latency_seconds_sum 1651.761
-pesu_auth_request_latency_seconds_count 1283
+# TYPE pesu_auth_request_latency_seconds histogram
+"""
+    + _histogram(REQUEST_LATENCY)
+    + """\
 # HELP pesu_auth_route_latency_seconds Seconds from receiving a request to starting its response, by route.
-# TYPE pesu_auth_route_latency_seconds summary
-pesu_auth_route_latency_seconds_sum{method="GET",route="/"} 0.08
-pesu_auth_route_latency_seconds_count{method="GET",route="/"} 8
+# TYPE pesu_auth_route_latency_seconds histogram
+"""
+    + _histogram(ROUTE_LATENCY, method="POST", route="/authenticate")
+    + """\
 # HELP pesu_auth_upstream_requests_total Requests made to PESU Academy, by operation and outcome.
 # TYPE pesu_auth_upstream_requests_total counter
 pesu_auth_upstream_requests_total{operation="login",outcome="error"} 2
@@ -71,9 +166,10 @@ pesu_auth_upstream_requests_total{operation="login",outcome="error"} 2
 # TYPE pesu_auth_upstream_responses_total counter
 pesu_auth_upstream_responses_total{operation="login",status="200"} 611
 # HELP pesu_auth_upstream_latency_seconds Seconds spent waiting on PESU Academy, by operation.
-# TYPE pesu_auth_upstream_latency_seconds summary
-pesu_auth_upstream_latency_seconds_sum{operation="login"} 1586.7
-pesu_auth_upstream_latency_seconds_count{operation="login"} 773
+# TYPE pesu_auth_upstream_latency_seconds histogram
+"""
+    + _histogram(UPSTREAM_LATENCY, operation="login")
+    + """\
 # HELP pesu_auth_upstream_circuit_state Circuit breaker per call to PESU Academy: 0 closed, 1 half-open, 2 open.
 # TYPE pesu_auth_upstream_circuit_state gauge
 pesu_auth_upstream_circuit_state{operation="login"} 0
@@ -91,25 +187,23 @@ pesu_auth_requests_in_flight 1
 # TYPE pesu_auth_process_start_time_seconds gauge
 pesu_auth_process_start_time_seconds 1757660400.12
 """
+)
 
 _JSON_EXAMPLE = {
     "startTimeSeconds": 1757660400.12,
     "uptimeSeconds": 86400.0,
     "requests": {"total": 1284, "success": 1102, "failed": 181},
-    "latency": {"sumSeconds": 1651.761, "count": 1283, "averageSeconds": 1.2874208885424785},
+    "latency": _latency(REQUEST_LATENCY),
     "authentication": {"total": 774, "withProfile": 134, "withoutProfile": 640},
     "responsesByStatus": {"200": 1094, "308": 8, "400": 12, "401": 160, "500": 4, "502": 5},
     "requestsByRoute": {
-        "GET /": {"requests": 8, "latency": {"sumSeconds": 0.08, "count": 8, "averageSeconds": 0.01}},
-        "GET /health": {
-            "requests": 302,
-            "latency": {"sumSeconds": 0.413, "count": 302, "averageSeconds": 0.0013675496688741722},
-        },
-        "GET /metrics": {"requests": 180, "latency": {"sumSeconds": 0.36, "count": 180, "averageSeconds": 0.002}},
-        "GET /readme": {"requests": 8, "latency": {"sumSeconds": 0.008, "count": 8, "averageSeconds": 0.001}},
+        "GET /": {"requests": 8, "latency": _latency(ROUTE_LATENCY, method="GET", route="/")},
+        "GET /health": {"requests": 302, "latency": _latency(ROUTE_LATENCY, method="GET", route="/health")},
+        "GET /metrics": {"requests": 180, "latency": _latency(ROUTE_LATENCY, method="GET", route="/metrics")},
+        "GET /readme": {"requests": 8, "latency": _latency(ROUTE_LATENCY, method="GET", route="/readme")},
         "POST /authenticate": {
             "requests": 786,
-            "latency": {"sumSeconds": 1650.9, "count": 785, "averageSeconds": 2.1030573248407642},
+            "latency": _latency(ROUTE_LATENCY, method="POST", route="/authenticate"),
         },
     },
     "errorsByType": {
@@ -123,6 +217,10 @@ _JSON_EXAMPLE = {
     "failuresByFault": {"client": 172, "server": 9},
     "validationErrorsByField": {"password": 4, "username": 8},
     "authenticationResults": {"failure": 169, "success": 604},
+    "authenticationLatency": {
+        "false": _latency(AUTHENTICATION_LATENCY, profile="false"),
+        "true": _latency(AUTHENTICATION_LATENCY, profile="true"),
+    },
     "profileFieldFiltering": {"false": 90, "true": 40},
     "profileParseErrors": {"missing_field": 2, "unexpected_value": 1, "unknown_campus_code": 3},
     "upstream": {
@@ -130,14 +228,14 @@ _JSON_EXAMPLE = {
             "success": 771,
             "error": 2,
             "cancelled": 0,
-            "latency": {"sumSeconds": 1586.7, "count": 773, "averageSeconds": 2.0526520051746444},
+            "latency": _latency(UPSTREAM_LATENCY, operation="login"),
             "responsesByStatus": {"200": 611, "401": 160},
         },
         "profile_fetch": {
             "success": 132,
             "error": 1,
             "cancelled": 0,
-            "latency": {"sumSeconds": 53.2, "count": 133, "averageSeconds": 0.4},
+            "latency": _latency(UPSTREAM_LATENCY, operation="profile_fetch"),
             "responsesByStatus": {"200": 130, "502": 2},
         },
     },

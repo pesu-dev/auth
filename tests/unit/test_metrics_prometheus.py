@@ -57,18 +57,43 @@ def test_labels_are_rendered_in_sorted_order(collector):
     assert '\npesu_auth_route_requests_total{method="GET",route="/health"} 1\n' in payload
 
 
-def test_summary_renders_sum_and_count_under_one_type_line(collector):
+def test_histogram_renders_buckets_sum_and_count_under_one_type_line(collector):
+    """The whole family, since the format wants the buckets cumulative and in increasing order of `le`."""
     collector.observe(REQUEST_LATENCY, 0.5)
     collector.observe(REQUEST_LATENCY, 0.25)
+    collector.observe(REQUEST_LATENCY, 60.0)
     payload = render_prometheus(collector.snapshot())
-    assert "# TYPE pesu_auth_request_latency_seconds summary\n" in payload
-    assert "\npesu_auth_request_latency_seconds_sum 0.75\n" in payload
-    assert "\npesu_auth_request_latency_seconds_count 2\n" in payload
+    expected = """# TYPE pesu_auth_request_latency_seconds histogram
+pesu_auth_request_latency_seconds_bucket{le="0.005"} 0
+pesu_auth_request_latency_seconds_bucket{le="0.025"} 0
+pesu_auth_request_latency_seconds_bucket{le="0.1"} 0
+pesu_auth_request_latency_seconds_bucket{le="0.2"} 0
+pesu_auth_request_latency_seconds_bucket{le="0.3"} 1
+pesu_auth_request_latency_seconds_bucket{le="0.4"} 1
+pesu_auth_request_latency_seconds_bucket{le="0.5"} 2
+pesu_auth_request_latency_seconds_bucket{le="0.6"} 2
+pesu_auth_request_latency_seconds_bucket{le="0.8"} 2
+pesu_auth_request_latency_seconds_bucket{le="1"} 2
+pesu_auth_request_latency_seconds_bucket{le="1.5"} 2
+pesu_auth_request_latency_seconds_bucket{le="2.5"} 2
+pesu_auth_request_latency_seconds_bucket{le="5"} 2
+pesu_auth_request_latency_seconds_bucket{le="10"} 2
+pesu_auth_request_latency_seconds_bucket{le="20"} 2
+pesu_auth_request_latency_seconds_bucket{le="+Inf"} 3
+pesu_auth_request_latency_seconds_sum 60.75
+pesu_auth_request_latency_seconds_count 3
+# HELP """
+    assert expected in payload
 
 
-def test_labelled_summary_renders_both_series_with_labels(collector):
+def test_labelled_histogram_renders_every_series_with_its_labels(collector):
     collector.observe(ROUTE_LATENCY, 1.5, method="POST", route="/authenticate")
+    collector.observe(ROUTE_LATENCY, 0.001, method="GET", route="/health")
     payload = render_prometheus(collector.snapshot())
+    bucket = "\npesu_auth_route_latency_seconds_bucket"
+    assert f'{bucket}{{le="1",method="POST",route="/authenticate"}} 0\n' in payload
+    assert f'{bucket}{{le="1.5",method="POST",route="/authenticate"}} 1\n' in payload
+    assert f'{bucket}{{le="1",method="GET",route="/health"}} 1\n' in payload
     assert '\npesu_auth_route_latency_seconds_sum{method="POST",route="/authenticate"} 1.5\n' in payload
     assert '\npesu_auth_route_latency_seconds_count{method="POST",route="/authenticate"} 1\n' in payload
 

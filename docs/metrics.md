@@ -33,7 +33,8 @@ sum(responsesByStatus)                                 ==  requests.success + re
 
 A login failure's *reason* comes from `errorsByType`, which names the exception class.
 `authenticationResults` carries only the outcome, so the reason is recorded in exactly one place, and
-`sum(authenticationResults) == authentication.total` modulo attempts still in flight.
+`sum(authenticationResults) == authentication.total` modulo attempts still in flight. `authenticationLatency` times the
+successful ones, so its two counts add up to `authenticationResults.success`.
 
 `sum(errorsByType)` equals `requests.failed`, once no request is in flight: every failed response is rendered by an
 exception handler of ours, so each is counted under its exception class. That includes a `404` for an unknown path
@@ -45,8 +46,9 @@ A few definitions that are easy to assume wrongly:
 - **Latency is time to response *start***, not full request duration. The middleware measures up to the point the
   response begins; the body streams afterwards. It uses a monotonic clock, so an NTP correction cannot corrupt the sum.
 - **Success means a status below 400**, not below 300. `/readme` answers `308`, and that is the endpoint working.
-- **Summaries expose `_sum` and `_count`, not quantiles.** Compute a mean with
-  `rate(pesu_auth_request_latency_seconds_sum[5m]) / rate(pesu_auth_request_latency_seconds_count[5m])`.
+- **Latencies are histograms.** Each has `_sum`, `_count` and cumulative `_bucket{le}` series: how many requests took at
+  most `le` seconds. The bounds are the same for all of them (`LATENCY_BUCKETS` in `app/metrics/collector.py`) and are
+  closest together from 0.2 to 1 second, where logins fall. See [Reading percentiles](#reading-percentiles).
 - **Scrapes of `/metrics` count themselves.** Excluding them would break the accounting rules above; subtract
   `pesu_auth_route_requests_total{route="/metrics"}` if you need traffic without them.
 - **A cancelled request is not recorded as an outcome.** If a caller disconnects, `requests.total` has already counted
@@ -81,12 +83,13 @@ therefore shows a steady stream of `/health` requests even with no outside traff
 
 **Authentication**
 
-| Metric                                   | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `authentication_requests_total{profile}` | Authentication requests, split by whether profile data was asked for                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `authentication_results_total{result}`   | Attempts by outcome: `success` or `failure`. Deliberately only those two; `errors_total` already names the exception class, and recording the reason here too would put one fact in two places. This family exists for the login **success rate**, where success and failure share a denominator                                                                                                                                                                                                                                                                                                                                                                                        |
-| `profile_field_filtering_total{enabled}` | Profile fetches, split by whether the caller narrowed the returned fields. Recorded where the branch is taken, so a caller passing exactly the default list, in any order, counts as `false`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| `profile_parse_errors_total{reason}`     | Profile response problems by what broke: `response_structure` (the response could not be parsed, a `422`), `unknown_campus_code` (a campus name with no known campus code), `missing_field` (a field PESU Academy did not send at all) and `unexpected_value` (a field sent in an unexpected shape). The last two are counted once per field, returned to the caller as `null`, and named in the log. `response_structure`, `missing_field` and `unexpected_value` mean PESU Academy's API changed; `unknown_campus_code` usually means a new campus, or a new way of writing a campus's name. A field PESU Academy sends with no value is not counted: that is a student with no value |
+| Metric                                    | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `authentication_requests_total{profile}`  | Authentication requests, split by whether profile data was asked for                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `authentication_results_total{result}`    | Attempts by outcome: `success` or `failure`. Deliberately only those two; `errors_total` already names the exception class, and recording the reason here too would put one fact in two places. This family exists for the login **success rate**, where success and failure share a denominator                                                                                                                                                                                                                                                                                                                                                                                        |
+| `authentication_latency_seconds{profile}` | How long successful logins took, split by whether profile data was asked for, including any wait for a free slot. Use this for "how long does signing in take": `route_latency_seconds` for `/authenticate` mixes both kinds of login with instant `400`s and `429`s and with timeouts                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `profile_field_filtering_total{enabled}`  | Profile fetches, split by whether the caller narrowed the returned fields. Recorded where the branch is taken, so a caller passing exactly the default list, in any order, counts as `false`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `profile_parse_errors_total{reason}`      | Profile response problems by what broke: `response_structure` (the response could not be parsed, a `422`), `unknown_campus_code` (a campus name with no known campus code), `missing_field` (a field PESU Academy did not send at all) and `unexpected_value` (a field sent in an unexpected shape). The last two are counted once per field, returned to the caller as `null`, and named in the log. `response_structure`, `missing_field` and `unexpected_value` mean PESU Academy's API changed; `unknown_campus_code` usually means a new campus, or a new way of writing a campus's name. A field PESU Academy sends with no value is not counted: that is a student with no value |
 
 **Upstream (PESU Academy)**
 
@@ -124,7 +127,57 @@ counter: `errors_total` is it, and the client's IP address and the username are 
 | `lifespan_events_total{event}` | `startup` and `shutdown` seen by this process                                                                                                                                                               |
 | `process_start_time_seconds`   | Start time since the Unix epoch. A gauge, so restarts are visible                                                                                                                                           |
 
+## Reading percentiles
+
+The average hides slow logins: ninety of 0.35 s and ten of 4 s average 0.7 s. The percentiles don't. For how long signing
+in takes, read `authenticationLatency` (`authentication_latency_seconds`); for how much of it is PESU Academy, read
+`upstream`.
+
+**From one read**, use the JSON view. Its `p50Seconds`, `p95Seconds` and `p99Seconds` cover everything since the process
+started (`startTimeSeconds`):
+
+```bash
+curl -s -H "Authorization: Bearer <token>" "http://localhost:5000/metrics?fmt=json" |
+  jq '.authenticationLatency | map_values(del(.buckets))'
+```
+
+**Between two reads**, subtract the buckets. The percentiles themselves cannot be subtracted. This works only if the
+process did not restart in between, which `startTimeSeconds` tells:
+
+```bash
+jq -n --slurpfile before before.json --slurpfile after after.json '
+  if $before[0].startTimeSeconds != $after[0].startTimeSeconds then error("the process restarted between the reads")
+  else
+    $before[0].authenticationLatency["false"].buckets as $earlier
+    | $after[0].authenticationLatency["false"].buckets
+    | with_entries(.value -= $earlier[.key])
+    | . as $buckets
+    | def at_most($q): first($buckets | to_entries[] | select(.value >= $q * $buckets["+Inf"]) | .key);
+      {logins: .["+Inf"], p50AtMost: at_most(0.5), p95AtMost: at_most(0.95), p99AtMost: at_most(0.99)}
+  end'
+```
+
+It prints the upper bound of the bucket each percentile is in, for logins without the profile. Use `["true"]` for the ones
+with it.
+
+**With a scraper**, let Prometheus do both, restarts included:
+
+```
+histogram_quantile(0.95, sum by (le, profile) (rate(pesu_auth_authentication_latency_seconds_bucket[1h])))
+```
+
+What to keep in mind:
+
+- **They are estimates.** Only the bucket is known, and a percentile is placed inside it as if the requests were spread
+  evenly. It is off by at most the width of that bucket: 0.1 s for a typical login, more for a slow one. Anything above
+  20 s reads as 20.
+- **A few requests make no percentile.** Below a hundred logins or so, the 99th percentile is just the slowest one.
+- **Our monitors sign in too**, and are counted like anyone else.
+
 ## Prometheus response
+
+The example leaves out the `_bucket` lines of all but one series of each histogram. A real response has them for every
+series.
 
 <details>
 <summary>Full example (<code>fmt=prometheus</code>)</summary>
@@ -169,6 +222,28 @@ pesu_auth_authentication_requests_total{profile="true"} 134
 # TYPE pesu_auth_authentication_results_total counter
 pesu_auth_authentication_results_total{result="failure"} 169
 pesu_auth_authentication_results_total{result="success"} 604
+# HELP pesu_auth_authentication_latency_seconds Seconds a successful login took, by whether it asked for the profile.
+# TYPE pesu_auth_authentication_latency_seconds histogram
+pesu_auth_authentication_latency_seconds_bucket{le="0.005",profile="false"} 0
+pesu_auth_authentication_latency_seconds_bucket{le="0.025",profile="false"} 0
+pesu_auth_authentication_latency_seconds_bucket{le="0.1",profile="false"} 0
+pesu_auth_authentication_latency_seconds_bucket{le="0.2",profile="false"} 0
+pesu_auth_authentication_latency_seconds_bucket{le="0.3",profile="false"} 7
+pesu_auth_authentication_latency_seconds_bucket{le="0.4",profile="false"} 78
+pesu_auth_authentication_latency_seconds_bucket{le="0.5",profile="false"} 237
+pesu_auth_authentication_latency_seconds_bucket{le="0.6",profile="false"} 368
+pesu_auth_authentication_latency_seconds_bucket{le="0.8",profile="false"} 443
+pesu_auth_authentication_latency_seconds_bucket{le="1",profile="false"} 464
+pesu_auth_authentication_latency_seconds_bucket{le="1.5",profile="false"} 472
+pesu_auth_authentication_latency_seconds_bucket{le="2.5",profile="false"} 474
+pesu_auth_authentication_latency_seconds_bucket{le="5",profile="false"} 474
+pesu_auth_authentication_latency_seconds_bucket{le="10",profile="false"} 474
+pesu_auth_authentication_latency_seconds_bucket{le="20",profile="false"} 474
+pesu_auth_authentication_latency_seconds_bucket{le="+Inf",profile="false"} 474
+pesu_auth_authentication_latency_seconds_sum{profile="false"} 257
+pesu_auth_authentication_latency_seconds_count{profile="false"} 474
+pesu_auth_authentication_latency_seconds_sum{profile="true"} 108.2
+pesu_auth_authentication_latency_seconds_count{profile="true"} 130
 # HELP pesu_auth_profile_field_filtering_total Profile fetches, by whether the caller narrowed the fields returned.
 # TYPE pesu_auth_profile_field_filtering_total counter
 pesu_auth_profile_field_filtering_total{enabled="false"} 90
@@ -185,20 +260,52 @@ pesu_auth_validation_errors_total{field="username"} 8
 pesu_auth_failures_total{fault="client"} 172
 pesu_auth_failures_total{fault="server"} 9
 # HELP pesu_auth_request_latency_seconds Seconds from receiving a request to starting its response.
-# TYPE pesu_auth_request_latency_seconds summary
-pesu_auth_request_latency_seconds_sum 1651.761
+# TYPE pesu_auth_request_latency_seconds histogram
+pesu_auth_request_latency_seconds_bucket{le="0.005"} 505
+pesu_auth_request_latency_seconds_bucket{le="0.025"} 510
+pesu_auth_request_latency_seconds_bucket{le="0.1"} 510
+pesu_auth_request_latency_seconds_bucket{le="0.2"} 510
+pesu_auth_request_latency_seconds_bucket{le="0.3"} 520
+pesu_auth_request_latency_seconds_bucket{le="0.4"} 629
+pesu_auth_request_latency_seconds_bucket{le="0.5"} 849
+pesu_auth_request_latency_seconds_bucket{le="0.6"} 1041
+pesu_auth_request_latency_seconds_bucket{le="0.8"} 1181
+pesu_auth_request_latency_seconds_bucket{le="1"} 1246
+pesu_auth_request_latency_seconds_bucket{le="1.5"} 1273
+pesu_auth_request_latency_seconds_bucket{le="2.5"} 1280
+pesu_auth_request_latency_seconds_bucket{le="5"} 1280
+pesu_auth_request_latency_seconds_bucket{le="10"} 1280
+pesu_auth_request_latency_seconds_bucket{le="20"} 1283
+pesu_auth_request_latency_seconds_bucket{le="+Inf"} 1283
+pesu_auth_request_latency_seconds_sum 482.761
 pesu_auth_request_latency_seconds_count 1283
 # HELP pesu_auth_route_latency_seconds Seconds from receiving a request to starting its response, by route.
-# TYPE pesu_auth_route_latency_seconds summary
+# TYPE pesu_auth_route_latency_seconds histogram
 pesu_auth_route_latency_seconds_sum{method="GET",route="/"} 0.08
-pesu_auth_route_latency_seconds_sum{method="GET",route="/health"} 0.413
-pesu_auth_route_latency_seconds_sum{method="GET",route="/metrics"} 0.36
-pesu_auth_route_latency_seconds_sum{method="GET",route="/readme"} 0.008
-pesu_auth_route_latency_seconds_sum{method="POST",route="/authenticate"} 1650.9
 pesu_auth_route_latency_seconds_count{method="GET",route="/"} 8
+pesu_auth_route_latency_seconds_sum{method="GET",route="/health"} 0.413
 pesu_auth_route_latency_seconds_count{method="GET",route="/health"} 302
+pesu_auth_route_latency_seconds_sum{method="GET",route="/metrics"} 0.36
 pesu_auth_route_latency_seconds_count{method="GET",route="/metrics"} 180
+pesu_auth_route_latency_seconds_sum{method="GET",route="/readme"} 0.008
 pesu_auth_route_latency_seconds_count{method="GET",route="/readme"} 8
+pesu_auth_route_latency_seconds_bucket{le="0.005",method="POST",route="/authenticate"} 12
+pesu_auth_route_latency_seconds_bucket{le="0.025",method="POST",route="/authenticate"} 12
+pesu_auth_route_latency_seconds_bucket{le="0.1",method="POST",route="/authenticate"} 12
+pesu_auth_route_latency_seconds_bucket{le="0.2",method="POST",route="/authenticate"} 12
+pesu_auth_route_latency_seconds_bucket{le="0.3",method="POST",route="/authenticate"} 22
+pesu_auth_route_latency_seconds_bucket{le="0.4",method="POST",route="/authenticate"} 131
+pesu_auth_route_latency_seconds_bucket{le="0.5",method="POST",route="/authenticate"} 351
+pesu_auth_route_latency_seconds_bucket{le="0.6",method="POST",route="/authenticate"} 543
+pesu_auth_route_latency_seconds_bucket{le="0.8",method="POST",route="/authenticate"} 683
+pesu_auth_route_latency_seconds_bucket{le="1",method="POST",route="/authenticate"} 748
+pesu_auth_route_latency_seconds_bucket{le="1.5",method="POST",route="/authenticate"} 775
+pesu_auth_route_latency_seconds_bucket{le="2.5",method="POST",route="/authenticate"} 782
+pesu_auth_route_latency_seconds_bucket{le="5",method="POST",route="/authenticate"} 782
+pesu_auth_route_latency_seconds_bucket{le="10",method="POST",route="/authenticate"} 782
+pesu_auth_route_latency_seconds_bucket{le="20",method="POST",route="/authenticate"} 785
+pesu_auth_route_latency_seconds_bucket{le="+Inf",method="POST",route="/authenticate"} 785
+pesu_auth_route_latency_seconds_sum{method="POST",route="/authenticate"} 481.9
 pesu_auth_route_latency_seconds_count{method="POST",route="/authenticate"} 785
 # HELP pesu_auth_upstream_requests_total Requests made to PESU Academy, by operation and outcome.
 # TYPE pesu_auth_upstream_requests_total counter
@@ -213,10 +320,26 @@ pesu_auth_upstream_responses_total{operation="login",status="401"} 160
 pesu_auth_upstream_responses_total{operation="profile_fetch",status="200"} 130
 pesu_auth_upstream_responses_total{operation="profile_fetch",status="502"} 2
 # HELP pesu_auth_upstream_latency_seconds Seconds spent waiting on PESU Academy, by operation.
-# TYPE pesu_auth_upstream_latency_seconds summary
-pesu_auth_upstream_latency_seconds_sum{operation="login"} 1586.7
-pesu_auth_upstream_latency_seconds_sum{operation="profile_fetch"} 53.2
+# TYPE pesu_auth_upstream_latency_seconds histogram
+pesu_auth_upstream_latency_seconds_bucket{le="0.005",operation="login"} 0
+pesu_auth_upstream_latency_seconds_bucket{le="0.025",operation="login"} 0
+pesu_auth_upstream_latency_seconds_bucket{le="0.1",operation="login"} 0
+pesu_auth_upstream_latency_seconds_bucket{le="0.2",operation="login"} 0
+pesu_auth_upstream_latency_seconds_bucket{le="0.3",operation="login"} 12
+pesu_auth_upstream_latency_seconds_bucket{le="0.4",operation="login"} 130
+pesu_auth_upstream_latency_seconds_bucket{le="0.5",operation="login"} 392
+pesu_auth_upstream_latency_seconds_bucket{le="0.6",operation="login"} 606
+pesu_auth_upstream_latency_seconds_bucket{le="0.8",operation="login"} 724
+pesu_auth_upstream_latency_seconds_bucket{le="1",operation="login"} 755
+pesu_auth_upstream_latency_seconds_bucket{le="1.5",operation="login"} 767
+pesu_auth_upstream_latency_seconds_bucket{le="2.5",operation="login"} 771
+pesu_auth_upstream_latency_seconds_bucket{le="5",operation="login"} 771
+pesu_auth_upstream_latency_seconds_bucket{le="10",operation="login"} 771
+pesu_auth_upstream_latency_seconds_bucket{le="20",operation="login"} 773
+pesu_auth_upstream_latency_seconds_bucket{le="+Inf",operation="login"} 773
+pesu_auth_upstream_latency_seconds_sum{operation="login"} 432.8
 pesu_auth_upstream_latency_seconds_count{operation="login"} 773
+pesu_auth_upstream_latency_seconds_sum{operation="profile_fetch"} 47.3
 pesu_auth_upstream_latency_seconds_count{operation="profile_fetch"} 133
 # HELP pesu_auth_upstream_circuit_state Circuit breaker per call to PESU Academy: 0 closed, 1 half-open, 2 open.
 # TYPE pesu_auth_upstream_circuit_state gauge
@@ -243,7 +366,9 @@ pesu_auth_process_start_time_seconds 1757660400.12
 
 The same numbers, with labels folded into object keys: `responsesByStatus` keyed by status code, `requestsByRoute` by
 `"METHOD route-template"`, `errorsByType` by exception class. Latency objects add a pre-computed `averageSeconds`,
-which is `null` rather than absent when nothing has been recorded yet, so the shape is stable.
+and the estimated `p50Seconds`, `p95Seconds` and `p99Seconds`
+([Reading percentiles](#reading-percentiles)). They are `null` rather than absent when nothing has been recorded yet, so
+the shape is stable. `buckets` is the histogram, keyed by upper bound.
 
 <details>
 <summary>Full example (<code>fmt=json</code>)</summary>
@@ -258,9 +383,13 @@ which is `null` rather than absent when nothing has been recorded yet, so the sh
     "failed": 181
   },
   "latency": {
-    "sumSeconds": 1651.761,
+    "sumSeconds": 482.761,
     "count": 1283,
-    "averageSeconds": 1.2874208885424785
+    "averageSeconds": 0.37627513639906474,
+    "p50Seconds": 0.4056818181818182,
+    "p95Seconds": 0.9164615384615382,
+    "p99Seconds": 1.4475925925925939,
+    "buckets": { "0.005": 505, "0.025": 510, "0.1": 510, "0.2": 510, "0.3": 520, "0.4": 629, "0.5": 849, "0.6": 1041, "0.8": 1181, "1": 1246, "1.5": 1273, "2.5": 1280, "5": 1280, "10": 1280, "20": 1283, "+Inf": 1283 }
   },
   "authentication": {
     "total": 774,
@@ -281,7 +410,11 @@ which is `null` rather than absent when nothing has been recorded yet, so the sh
       "latency": {
         "sumSeconds": 0.08,
         "count": 8,
-        "averageSeconds": 0.01
+        "averageSeconds": 0.01,
+        "p50Seconds": 0.009000000000000001,
+        "p95Seconds": 0.0234,
+        "p99Seconds": 0.02468,
+        "buckets": { "0.005": 3, "0.025": 8, "0.1": 8, "0.2": 8, "0.3": 8, "0.4": 8, "0.5": 8, "0.6": 8, "0.8": 8, "1": 8, "1.5": 8, "2.5": 8, "5": 8, "10": 8, "20": 8, "+Inf": 8 }
       }
     },
     "GET /health": {
@@ -289,7 +422,11 @@ which is `null` rather than absent when nothing has been recorded yet, so the sh
       "latency": {
         "sumSeconds": 0.413,
         "count": 302,
-        "averageSeconds": 0.0013675496688741722
+        "averageSeconds": 0.0013675496688741722,
+        "p50Seconds": 0.0025,
+        "p95Seconds": 0.00475,
+        "p99Seconds": 0.00495,
+        "buckets": { "0.005": 302, "0.025": 302, "0.1": 302, "0.2": 302, "0.3": 302, "0.4": 302, "0.5": 302, "0.6": 302, "0.8": 302, "1": 302, "1.5": 302, "2.5": 302, "5": 302, "10": 302, "20": 302, "+Inf": 302 }
       }
     },
     "GET /metrics": {
@@ -297,7 +434,11 @@ which is `null` rather than absent when nothing has been recorded yet, so the sh
       "latency": {
         "sumSeconds": 0.36,
         "count": 180,
-        "averageSeconds": 0.002
+        "averageSeconds": 0.002,
+        "p50Seconds": 0.0025,
+        "p95Seconds": 0.00475,
+        "p99Seconds": 0.00495,
+        "buckets": { "0.005": 180, "0.025": 180, "0.1": 180, "0.2": 180, "0.3": 180, "0.4": 180, "0.5": 180, "0.6": 180, "0.8": 180, "1": 180, "1.5": 180, "2.5": 180, "5": 180, "10": 180, "20": 180, "+Inf": 180 }
       }
     },
     "GET /readme": {
@@ -305,15 +446,23 @@ which is `null` rather than absent when nothing has been recorded yet, so the sh
       "latency": {
         "sumSeconds": 0.008,
         "count": 8,
-        "averageSeconds": 0.001
+        "averageSeconds": 0.001,
+        "p50Seconds": 0.0025,
+        "p95Seconds": 0.00475,
+        "p99Seconds": 0.00495,
+        "buckets": { "0.005": 8, "0.025": 8, "0.1": 8, "0.2": 8, "0.3": 8, "0.4": 8, "0.5": 8, "0.6": 8, "0.8": 8, "1": 8, "1.5": 8, "2.5": 8, "5": 8, "10": 8, "20": 8, "+Inf": 8 }
       }
     },
     "POST /authenticate": {
       "requests": 786,
       "latency": {
-        "sumSeconds": 1650.9,
+        "sumSeconds": 481.9,
         "count": 785,
-        "averageSeconds": 2.1030573248407642
+        "averageSeconds": 0.6138853503184714,
+        "p50Seconds": 0.5216145833333333,
+        "p95Seconds": 0.9930769230769231,
+        "p99Seconds": 1.8071428571428538,
+        "buckets": { "0.005": 12, "0.025": 12, "0.1": 12, "0.2": 12, "0.3": 22, "0.4": 131, "0.5": 351, "0.6": 543, "0.8": 683, "1": 748, "1.5": 775, "2.5": 782, "5": 782, "10": 782, "20": 785, "+Inf": 785 }
       }
     }
   },
@@ -337,6 +486,26 @@ which is `null` rather than absent when nothing has been recorded yet, so the sh
     "failure": 169,
     "success": 604
   },
+  "authenticationLatency": {
+    "false": {
+      "sumSeconds": 257.0,
+      "count": 474,
+      "averageSeconds": 0.5421940928270043,
+      "p50Seconds": 0.5,
+      "p95Seconds": 0.8695238095238091,
+      "p99Seconds": 1.3287499999999994,
+      "buckets": { "0.005": 0, "0.025": 0, "0.1": 0, "0.2": 0, "0.3": 7, "0.4": 78, "0.5": 237, "0.6": 368, "0.8": 443, "1": 464, "1.5": 472, "2.5": 474, "5": 474, "10": 474, "20": 474, "+Inf": 474 }
+    },
+    "true": {
+      "sumSeconds": 108.2,
+      "count": 130,
+      "averageSeconds": 0.8323076923076923,
+      "p50Seconds": 0.773913043478261,
+      "p95Seconds": 1.4264705882352942,
+      "p99Seconds": 2.174999999999997,
+      "buckets": { "0.005": 0, "0.025": 0, "0.1": 0, "0.2": 0, "0.3": 0, "0.4": 0, "0.5": 6, "0.6": 25, "0.8": 71, "1": 109, "1.5": 126, "2.5": 130, "5": 130, "10": 130, "20": 130, "+Inf": 130 }
+    }
+  },
   "profileFieldFiltering": {
     "false": 90,
     "true": 40
@@ -350,9 +519,13 @@ which is `null` rather than absent when nothing has been recorded yet, so the sh
       "error": 2,
       "cancelled": 0,
       "latency": {
-        "sumSeconds": 1586.7,
+        "sumSeconds": 432.8,
         "count": 773,
-        "averageSeconds": 2.0526520051746444
+        "averageSeconds": 0.5598965071151358,
+        "p50Seconds": 0.49790076335877864,
+        "p95Seconds": 0.8667741935483866,
+        "p99Seconds": 1.4279166666666658,
+        "buckets": { "0.005": 0, "0.025": 0, "0.1": 0, "0.2": 0, "0.3": 12, "0.4": 130, "0.5": 392, "0.6": 606, "0.8": 724, "1": 755, "1.5": 767, "2.5": 771, "5": 771, "10": 771, "20": 773, "+Inf": 773 }
       },
       "responsesByStatus": {
         "200": 611,
@@ -364,9 +537,13 @@ which is `null` rather than absent when nothing has been recorded yet, so the sh
       "error": 1,
       "cancelled": 0,
       "latency": {
-        "sumSeconds": 53.2,
+        "sumSeconds": 47.3,
         "count": 133,
-        "averageSeconds": 0.4
+        "averageSeconds": 0.35563909774436087,
+        "p50Seconds": 0.26691176470588235,
+        "p95Seconds": 0.4927777777777777,
+        "p99Seconds": 0.7669999999999988,
+        "buckets": { "0.005": 0, "0.025": 0, "0.1": 0, "0.2": 21, "0.3": 89, "0.4": 118, "0.5": 127, "0.6": 130, "0.8": 132, "1": 132, "1.5": 132, "2.5": 132, "5": 132, "10": 132, "20": 133, "+Inf": 133 }
       },
       "responsesByStatus": {
         "200": 130,

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import time
+from bisect import bisect_left
 from collections import defaultdict
 from dataclasses import dataclass
+from itertools import accumulate
 from typing import TYPE_CHECKING, Literal, get_args
 
 if TYPE_CHECKING:
@@ -12,9 +14,17 @@ if TYPE_CHECKING:
 
 # A label set, normalised to a sorted tuple of pairs so that it can key a dict
 LabelKey = tuple[tuple[str, str], ...]
-MetricType = Literal["counter", "gauge", "summary"]
+MetricType = Literal["counter", "gauge", "histogram"]
 
 METRIC_PREFIX = "pesu_auth_"
+
+# Upper bounds, in seconds, of the buckets every histogram counts into. Closest together from 0.2 to 1 s, where
+# logins fall in production (about 0.5 s, and 0.3 s more for the profile). A call that runs into the 10 s
+# upstream timeout measures a little over 10, so timeouts have the bucket from 10 to 20 to themselves. Changing a
+# bound makes the buckets incomparable with those saved or scraped before.
+LATENCY_BUCKETS = (0.005, 0.025, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.8, 1.0, 1.5, 2.5, 5.0, 10.0, 20.0)
+# The buckets' names, as Prometheus writes them in the `le` label. The last holds everything above the bounds.
+BUCKET_LABELS = (*(f"{bound:g}" for bound in LATENCY_BUCKETS), "+Inf")
 
 # The calls made to PESU Academy: the values of every upstream family's operation label
 UpstreamOperation = Literal["login", "profile_fetch"]
@@ -78,12 +88,12 @@ AUTHENTICATION_REQUESTS = MetricFamily(
 REQUEST_LATENCY = MetricFamily(
     f"{METRIC_PREFIX}request_latency_seconds",
     "Seconds from receiving a request to starting its response.",
-    "summary",
+    "histogram",
 )
 ROUTE_LATENCY = MetricFamily(
     f"{METRIC_PREFIX}route_latency_seconds",
     "Seconds from receiving a request to starting its response, by route.",
-    "summary",
+    "histogram",
     ("method", "route"),
 )
 PROCESS_START_TIME = MetricFamily(
@@ -120,6 +130,13 @@ AUTHENTICATION_RESULTS = MetricFamily(
     "counter",
     ("result",),
 )
+AUTHENTICATION_LATENCY = MetricFamily(
+    f"{METRIC_PREFIX}authentication_latency_seconds",
+    "Seconds a successful login took, by whether it asked for the profile.",
+    "histogram",
+    ("profile",),
+    seeds=((("profile", "false"),), (("profile", "true"),)),
+)
 PROFILE_PARSE_ERRORS = MetricFamily(
     f"{METRIC_PREFIX}profile_parse_errors_total",
     "Profile problems, keyed by what was missing, unreadable or unmapped.",
@@ -141,7 +158,7 @@ UPSTREAM_RESPONSES = MetricFamily(
 UPSTREAM_LATENCY = MetricFamily(
     f"{METRIC_PREFIX}upstream_latency_seconds",
     "Seconds spent waiting on PESU Academy, by operation.",
-    "summary",
+    "histogram",
     ("operation",),
 )
 UPSTREAM_CIRCUIT_STATE = MetricFamily(
@@ -175,6 +192,7 @@ FAMILIES: tuple[MetricFamily, ...] = (
     ERRORS_BY_TYPE,
     AUTHENTICATION_REQUESTS,
     AUTHENTICATION_RESULTS,
+    AUTHENTICATION_LATENCY,
     PROFILE_FIELD_FILTERING,
     PROFILE_PARSE_ERRORS,
     VALIDATION_ERRORS,
@@ -199,6 +217,8 @@ class MetricsSnapshot:
     start_time: float
     uptime_seconds: float
     values: Mapping[str, Mapping[LabelKey, float]]
+    # How many observations fell in each bucket alone, in the order of BUCKET_LABELS; `buckets` adds them up
+    bucket_counts: Mapping[str, Mapping[LabelKey, tuple[int, ...]]]
 
     def value(self, name: str, /, **labels: str) -> float:
         """Return a single series value, or 0.0 if it was never recorded.
@@ -225,6 +245,44 @@ class MetricsSnapshot:
         for key in sorted(series):
             yield dict(key), series[key]
 
+    def buckets(self, name: str, /, **labels: str) -> dict[str, int]:
+        """Return a histogram's cumulative buckets for one label set, all 0 if it was never observed.
+
+        Args:
+            name (str): The histogram family's name, without a suffix.
+            **labels (str): The label set identifying the series.
+
+        Returns:
+            dict[str, int]: How many observations were at most each bound, keyed by the bound, in increasing
+                order. The last, "+Inf", is all of them.
+        """
+        counts = self.bucket_counts.get(name, {}).get(tuple(sorted(labels.items())), (0,) * len(BUCKET_LABELS))
+        return dict(zip(BUCKET_LABELS, accumulate(counts), strict=True))
+
+    def quantile(self, name: str, q: float, /, **labels: str) -> float | None:
+        """Estimate a quantile of a histogram for one label set, such as the 95th percentile for a `q` of 0.95.
+
+        Works as Prometheus's histogram_quantile does, so that both give the same answer: the observations in a
+        bucket are taken to be spread evenly across it, and a quantile above the last bound is that bound.
+
+        Args:
+            name (str): The histogram family's name, without a suffix.
+            q (float): The quantile, above 0 and at most 1.
+            **labels (str): The label set identifying the series.
+
+        Returns:
+            float | None: The estimate in seconds, or None if nothing has been observed.
+        """
+        cumulative = tuple(self.buckets(name, **labels).values())
+        if not cumulative[-1]:
+            return None
+        rank = q * cumulative[-1]
+        index = bisect_left(cumulative, rank)
+        if index == len(LATENCY_BUCKETS):
+            return LATENCY_BUCKETS[-1]
+        lower, below = (LATENCY_BUCKETS[index - 1], cumulative[index - 1]) if index else (0.0, 0)
+        return lower + (LATENCY_BUCKETS[index] - lower) * (rank - below) / (cumulative[index] - below)
+
 
 class MetricsCollector:
     """Process-local counters for the traffic this process has served.
@@ -250,12 +308,13 @@ class MetricsCollector:
         self._clock = clock or time.time
         self._start_time = self._clock()
         self._values: defaultdict[str, dict[LabelKey, float]] = defaultdict(dict)
+        self._bucket_counts: defaultdict[str, dict[LabelKey, list[int]]] = defaultdict(dict)
         # Seed the unlabelled series, and the label sets a family lists, so a freshly started process
         # still exposes them. Without this there is no series at all until the first request, and a
         # rate over a series that springs into existence mid-window reads as a spike.
         for family in FAMILIES:
             for key in family.seeds if family.labels else ((),):
-                if family.metric_type == "summary":
+                if family.metric_type == "histogram":
                     self._values[f"{family.name}_sum"][key] = 0.0
                     self._values[f"{family.name}_count"][key] = 0.0
                 else:
@@ -304,10 +363,10 @@ class MetricsCollector:
         self._values[family.name][self._key(family, labels)] = value
 
     def observe(self, family: MetricFamily, seconds: float, /, **labels: str) -> None:
-        """Record one observation against a summary family's sum and count series.
+        """Record one observation against a histogram family's sum, count and buckets.
 
         Args:
-            family (MetricFamily): The summary family to record against.
+            family (MetricFamily): The histogram family to record against.
             seconds (float): The observed value.
             **labels (str): The label set, which must match the family's declared labels.
         """
@@ -315,6 +374,12 @@ class MetricsCollector:
         for name, amount in ((f"{family.name}_sum", seconds), (f"{family.name}_count", 1.0)):
             series = self._values[name]
             series[key] = series.get(key, 0.0) + amount
+        buckets = self._bucket_counts[family.name]
+        if key not in buckets:
+            buckets[key] = [0] * len(BUCKET_LABELS)
+        # The one bucket it falls in, not every one above it too: the totals are only needed when they are read.
+        # bisect_left, so that a value equal to a bound is in that bound's bucket
+        buckets[key][bisect_left(LATENCY_BUCKETS, seconds)] += 1
 
     def snapshot(self) -> MetricsSnapshot:
         """Copy every series so a renderer can iterate without observing further mutation.
@@ -326,4 +391,8 @@ class MetricsCollector:
             start_time=self._start_time,
             uptime_seconds=max(self._clock() - self._start_time, 0.0),
             values={name: dict(series) for name, series in self._values.items()},
+            bucket_counts={
+                name: {key: tuple(counts) for key, counts in series.items()}
+                for name, series in self._bucket_counts.items()
+            },
         )

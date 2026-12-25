@@ -1,6 +1,7 @@
 import pytest
 
 from app.metrics.collector import (
+    AUTHENTICATION_LATENCY,
     AUTHENTICATION_REQUESTS,
     ERRORS_BY_TYPE,
     REQUEST_LATENCY,
@@ -57,6 +58,31 @@ def test_average_latency_is_the_mean(collector):
     assert model.latency.average_seconds == 1.5
 
 
+def test_latency_has_percentiles_and_buckets(collector):
+    for seconds in [0.35] * 90 + [4.0] * 10:
+        collector.observe(REQUEST_LATENCY, seconds)
+    latency = MetricsModel.from_snapshot(collector.snapshot()).latency
+    # The average alone would say 0.7 s, which no request took
+    assert latency.average_seconds == pytest.approx(0.715)
+    assert latency.p50_seconds == pytest.approx(0.3 + 0.1 * 50 / 90)
+    assert latency.p95_seconds == pytest.approx(2.5 + 2.5 * 5 / 10)
+    assert latency.p99_seconds == pytest.approx(2.5 + 2.5 * 9 / 10)
+    assert latency.buckets["0.3"] == 0
+    assert latency.buckets["0.4"] == 90
+    assert latency.buckets["+Inf"] == 100
+
+
+def test_login_latency_is_split_by_profile(collector):
+    collector.observe(AUTHENTICATION_LATENCY, 0.5, profile="false")
+    collector.observe(AUTHENTICATION_LATENCY, 0.9, profile="true")
+    collector.observe(AUTHENTICATION_LATENCY, 0.7, profile="true")
+    latency = MetricsModel.from_snapshot(collector.snapshot()).authentication_latency
+    assert set(latency) == {"false", "true"}
+    assert latency["false"].count == 1
+    assert latency["true"].count == 2
+    assert latency["true"].average_seconds == pytest.approx(0.8)
+
+
 def test_authentication_total_is_the_sum_of_both_splits(collector):
     collector.increment(AUTHENTICATION_REQUESTS, 2, profile="true")
     collector.increment(AUTHENTICATION_REQUESTS, 5, profile="false")
@@ -104,13 +130,22 @@ def test_model_dump_uses_camel_case_aliases(collector):
     assert "requestsByRoute" in dumped
     assert "startTimeSeconds" in dumped
     assert dumped["authentication"].keys() == {"total", "withProfile", "withoutProfile"}
-    assert dumped["latency"].keys() == {"sumSeconds", "count", "averageSeconds"}
+    assert dumped["latency"].keys() == {
+        "sumSeconds",
+        "count",
+        "averageSeconds",
+        "p50Seconds",
+        "p95Seconds",
+        "p99Seconds",
+        "buckets",
+    }
 
 
-def test_average_seconds_is_present_and_null_rather_than_omitted(collector):
+def test_the_average_and_percentiles_are_present_and_null_rather_than_omitted(collector):
     """Consumers get a stable shape: the key exists on a fresh process rather than appearing later."""
     dumped = MetricsModel.from_snapshot(collector.snapshot()).model_dump(by_alias=True)
-    assert dumped["latency"]["averageSeconds"] is None
+    for key in ("averageSeconds", "p50Seconds", "p95Seconds", "p99Seconds"):
+        assert dumped["latency"][key] is None
 
 
 def test_upstream_operations_are_grouped(collector):

@@ -4,6 +4,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
 from app.metrics.collector import (
+    AUTHENTICATION_LATENCY,
     AUTHENTICATION_REQUESTS,
     AUTHENTICATION_RESULTS,
     ERRORS_BY_TYPE,
@@ -72,7 +73,7 @@ def _upstream(snapshot: MetricsSnapshot) -> dict[str, UpstreamOperationModel]:
 
 
 class LatencyModel(BaseModel):
-    """Model representing aggregate request latency."""
+    """Model representing the latency of one kind of request or call: its total, average, percentiles and buckets."""
 
     model_config = ConfigDict(strict=True, alias_generator=to_camel, populate_by_name=True)
 
@@ -97,17 +98,54 @@ class LatencyModel(BaseModel):
         json_schema_extra={"example": 0.5779},
     )
 
+    p50_seconds: float | None = Field(
+        None,
+        title="Median Latency",
+        description=(
+            "Half of the requests took at most this many seconds. Estimated from `buckets`, as the other percentiles "
+            "are, and null when nothing has been recorded yet."
+        ),
+        json_schema_extra={"example": 0.5141},
+    )
+
+    p95_seconds: float | None = Field(
+        None,
+        title="95th Percentile Latency",
+        description="95% of the requests took at most this many seconds, or null when nothing has been recorded yet.",
+        json_schema_extra={"example": 0.9276},
+    )
+
+    p99_seconds: float | None = Field(
+        None,
+        title="99th Percentile Latency",
+        description=(
+            "99% of the requests took at most this many seconds, or null when nothing has been recorded yet. Never "
+            "above 20, the highest bound in `buckets`."
+        ),
+        json_schema_extra={"example": 1.4458},
+    )
+
+    buckets: dict[str, int] = Field(
+        ...,
+        title="Latency Buckets",
+        description=(
+            "How many requests took at most each number of seconds, keyed by that number. Cumulative, so each count "
+            'includes the ones before it, and "+Inf" is every request.'
+        ),
+        json_schema_extra={"example": {"0.4": 131, "0.5": 393, "0.6": 607, "+Inf": 773}},
+    )
+
     @classmethod
     def from_snapshot(cls, snapshot: MetricsSnapshot, name: str, /, **labels: str) -> LatencyModel:
-        """Build a latency view from a snapshot's sum and count series.
+        """Build a latency view from a snapshot's histogram.
 
         Args:
             snapshot (MetricsSnapshot): The snapshot to read.
-            name (str): The summary family name, without a suffix.
+            name (str): The histogram family name, without a suffix.
             **labels (str): The label set identifying the series.
 
         Returns:
-            LatencyModel: The aggregated latency for that label set.
+            LatencyModel: The latency for that label set.
         """
         total = snapshot.value(f"{name}_sum", **labels)
         count = snapshot.value(f"{name}_count", **labels)
@@ -115,6 +153,10 @@ class LatencyModel(BaseModel):
             sum_seconds=float(total),
             count=int(count),
             average_seconds=float(total / count) if count else None,
+            p50_seconds=snapshot.quantile(name, 0.5, **labels),
+            p95_seconds=snapshot.quantile(name, 0.95, **labels),
+            p99_seconds=snapshot.quantile(name, 0.99, **labels),
+            buckets=snapshot.buckets(name, **labels),
         )
 
 
@@ -327,6 +369,15 @@ class MetricsModel(BaseModel):
         json_schema_extra={"example": {"success": 612, "failure": 162}},
     )
 
+    authentication_latency: dict[str, LatencyModel] = Field(
+        ...,
+        title="Authentication Latency",
+        description=(
+            "How long successful logins took, from the validated request to PESU Academy's last answer, keyed by "
+            'whether profile data was requested: "true" or "false". Failed logins are not in it.'
+        ),
+    )
+
     profile_field_filtering: dict[str, int] = Field(
         ...,
         title="Profile Field Filtering",
@@ -429,6 +480,10 @@ class MetricsModel(BaseModel):
             failures_by_fault=_counts(snapshot, FAILURES_BY_FAULT.name, "fault"),
             validation_errors_by_field=_counts(snapshot, VALIDATION_ERRORS.name, "field"),
             authentication_results=_counts(snapshot, AUTHENTICATION_RESULTS.name, "result"),
+            authentication_latency={
+                labels["profile"]: LatencyModel.from_snapshot(snapshot, AUTHENTICATION_LATENCY.name, **labels)
+                for labels, _ in snapshot.samples(f"{AUTHENTICATION_LATENCY.name}_count")
+            },
             profile_field_filtering=_counts(snapshot, PROFILE_FIELD_FILTERING.name, "enabled"),
             profile_parse_errors=_counts(snapshot, PROFILE_PARSE_ERRORS.name, "reason"),
             upstream=_upstream(snapshot),

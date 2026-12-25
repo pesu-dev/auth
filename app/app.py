@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime
 import logging
 import os
+import time
 from contextlib import asynccontextmanager
 from importlib.metadata import version
 from pathlib import Path
@@ -40,6 +41,7 @@ from app.exceptions.limits import RateLimitError
 from app.exceptions.request import MethodNotAllowedError, RequestBodyParseError, RouteNotFoundError
 from app.metrics.auth import require_metrics_token
 from app.metrics.collector import (
+    AUTHENTICATION_LATENCY,
     AUTHENTICATION_REQUESTS,
     AUTHENTICATION_RESULTS,
     ERRORS_BY_TYPE,
@@ -435,6 +437,7 @@ async def authenticate(payload: RequestModel, request: Request) -> JSONResponse:
     # payload containing a plaintext password into another layer. How many auth requests arrive is
     # already answered by route_requests_total; only the split needs the body.
     metrics.increment(AUTHENTICATION_REQUESTS, profile=str(profile).lower())
+    started = time.perf_counter()
     try:
         # Both limits before anything reaches PESU Academy, and inside the try so a request they turn
         # away counts as a failed authentication. The client's address is used only as the key.
@@ -464,6 +467,9 @@ async def authenticate(payload: RequestModel, request: Request) -> JSONResponse:
         metrics.increment(AUTHENTICATION_RESULTS, result="failure")
         raise
     metrics.increment(AUTHENTICATION_RESULTS, result="success")
+    # Successes only: the instant 401s and 429s, and the 502s that waited out a timeout, are in route_latency_seconds
+    # already, and here they would hide how long signing in takes
+    metrics.observe(AUTHENTICATION_LATENCY, time.perf_counter() - started, profile=str(profile).lower())
 
     # Validate the response
     try:

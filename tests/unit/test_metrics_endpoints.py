@@ -1,3 +1,4 @@
+import asyncio
 from unittest.mock import patch
 
 import pytest
@@ -5,9 +6,11 @@ from fastapi import APIRouter
 from fastapi.testclient import TestClient
 
 from app.app import app
-from app.exceptions.authentication import AuthenticationError
+from app.exceptions.authentication import AuthenticationError, UpstreamError
+from app.exceptions.limits import ServerBusyError
 from app.metrics.collector import MetricsCollector
 from app.metrics.prometheus import PROMETHEUS_CONTENT_TYPE
+from app.ratelimit import SlidingWindowLimiter
 
 boom_router = APIRouter()
 
@@ -42,7 +45,7 @@ def test_prometheus_endpoint_content_type(client):
 def test_prometheus_endpoint_declares_every_family(client):
     body = client.get("/metrics").text
     assert "# HELP pesu_auth_requests_total HTTP requests received.\n" in body
-    assert "# TYPE pesu_auth_request_latency_seconds summary\n" in body
+    assert "# TYPE pesu_auth_request_latency_seconds histogram\n" in body
     assert body.endswith("\n")
 
 
@@ -56,6 +59,7 @@ def test_json_format_shape(client):
         "latency",
         "authentication",
         "authenticationResults",
+        "authenticationLatency",
         "responsesByStatus",
         "requestsByRoute",
         "errorsByType",
@@ -259,6 +263,51 @@ def test_the_success_rate_has_a_matching_denominator(mock_authenticate, client):
 
     body = client.get("/metrics?fmt=json").json()
     assert sum(body["authenticationResults"].values()) == body["authentication"]["total"]
+
+
+@patch("app.app.pesu_academy.authenticate")
+def test_a_successful_login_is_timed_by_whether_it_fetched_the_profile(mock_authenticate, client):
+    mock_authenticate.return_value = {"status": True, "message": "Login successful."}
+    client.post("/authenticate", json={"username": "u", "password": "p", "profile": True})
+    client.post("/authenticate", json={"username": "u", "password": "p"})
+    client.post("/authenticate", json={"username": "u", "password": "p"})
+
+    body = client.get("/metrics?fmt=json").json()
+
+    latency = body["authenticationLatency"]
+    assert {profile: latency[profile]["count"] for profile in latency} == {"true": 1, "false": 2}
+    assert sum(latency[profile]["count"] for profile in latency) == body["authenticationResults"]["success"]
+
+
+@patch("app.app.pesu_academy.authenticate")
+def test_the_time_spent_signing_in_is_what_is_recorded(mock_authenticate, client):
+    """Time spent in the login itself, waiting for a slot included, not just the work around it."""
+
+    async def slow_login(**_):
+        await asyncio.sleep(0.03)
+        return {"status": True, "message": "Login successful."}
+
+    mock_authenticate.side_effect = slow_login
+    client.post("/authenticate", json={"username": "u", "password": "p"})
+
+    assert client.get("/metrics?fmt=json").json()["authenticationLatency"]["false"]["sumSeconds"] >= 0.02
+
+
+@patch("app.app.pesu_academy.authenticate")
+def test_a_failed_login_is_not_timed_as_a_login(mock_authenticate, client, monkeypatch):
+    """An instant 429 or a 10-second timeout would say nothing about how long signing in takes."""
+    for error in (AuthenticationError(), UpstreamError(), ServerBusyError(retry_after=5)):
+        mock_authenticate.side_effect = error
+        client.post("/authenticate", json={"username": "u", "password": "p"})
+    monkeypatch.setattr("app.app.ip_rate_limiter", SlidingWindowLimiter(1, 60))
+    statuses = [client.post("/authenticate", json={"username": "u", "password": "p"}).status_code for _ in range(2)]
+    assert statuses[-1] == 429
+    client.post("/authenticate", json={"username": "u"})
+
+    body = client.get("/metrics?fmt=json").json()
+
+    assert body["authenticationResults"] == {"failure": 5}
+    assert [latency["count"] for latency in body["authenticationLatency"].values()] == [0, 0]
 
 
 def test_validation_errors_are_recorded_by_field(client):
