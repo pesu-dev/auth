@@ -15,9 +15,11 @@ on:
 permissions:
   contents: read
 
+# One run at a time, and every waiting run is kept, because each looks only for the version its own merge took
 concurrency:
   group: refresh_pull_requests
   cancel-in-progress: false
+  queue: max
 
 jobs:
   refresh:
@@ -34,7 +36,9 @@ jobs:
           permission-contents: write
           permission-pull-requests: read
 
-      - name: Merge dev into each
+      # The commit that was merged, not dev, which may have moved again: a pull request that claimed this merge's version
+      # would then look as if it had one of its own
+      - name: Merge the new commit into each
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
@@ -44,7 +48,7 @@ jobs:
             gh api -H "Accept: application/vnd.github.raw+json" "${REPO}/contents/pyproject.toml?ref=$1" |
               python3 -c "import sys, tomllib; print(tomllib.load(sys.stdin.buffer)['project']['version'])"
           }
-          DEV_VERSION=$(version_at dev)
+          DEV_VERSION=$(version_at "$GITHUB_SHA")
           PULLS=$(gh api --paginate "${REPO}/pulls?state=open&base=dev&per_page=100" --jq '.[]
             | select(.head.repo.full_name == env.GITHUB_REPOSITORY)
             | select(.user.login | IN("dependabot[bot]", "pesu-dev-gh-app[bot]") | not)
@@ -55,7 +59,7 @@ jobs:
               echo "::warning::Could not read the version of #${NUMBER}, so it was left alone."
             elif [ "$VERSION" != "$DEV_VERSION" ]; then
               echo "#${NUMBER} has ${VERSION}, which is still its own."
-            elif gh api "${REPO}/merges" -f base="$BRANCH" -f head=dev --jq .html_url; then
+            elif gh api "${REPO}/merges" -f base="$BRANCH" -f head="$GITHUB_SHA" --jq .html_url; then
               echo "::notice::Merged dev into #${NUMBER}, which had also claimed ${DEV_VERSION}."
             else
               echo "::warning::Could not merge dev into #${NUMBER}, which had also claimed ${DEV_VERSION}. Its author has to."

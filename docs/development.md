@@ -212,9 +212,8 @@ Checks* first looks for what is out of date on a pull request, and the `pesu-dev
 The other checks are skipped on your commit and run on the bot's instead. Run `git pull` before you push again.
 
 If `dev`'s version has changed since you branched, the bot first merges `dev` into your branch. It also does that as soon
-as another pull request is merged with the version yours has (`.github/workflows/refresh_pull_requests.yml`). If it
-cannot, because of a conflict or because `dev` has a workflow change the bot may not push, merge `dev` yourself and keep
-`dev`'s version; the bot raises it after that.
+as another pull request is merged with the version yours has (`.github/workflows/refresh_pull_requests.yml`). When
+your branch conflicts with `dev`, merge it yourself and keep `dev`'s version; the bot raises it after that.
 
 The checks for these files still run, so if the bot could not update them, CI fails and says what to run. The bot does
 nothing on the pull requests that only update the agent skills.

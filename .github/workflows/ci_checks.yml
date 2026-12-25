@@ -177,8 +177,8 @@ jobs:
           BRANCH: ${{ github.event.pull_request.head.ref }}
         run: |
           set -euo pipefail
-          # Empty when the branch already has all of dev. Refused when they conflict, and GitHub may also refuse when dev
-          # changed a workflow, which the app has no permission for; the author can still merge it then.
+          # Empty when the branch already has all of dev, and refused when they conflict. dev's workflow changes are fine
+          # without a permission for workflows, because GitHub accepts a workflow file that is already on another branch.
           if URL=$(gh api "repos/${GITHUB_REPOSITORY}/merges" -f base="$BRANCH" -f head=dev --jq .html_url) && [ -n "$URL" ]; then
             echo "pushed=true" >> "$GITHUB_OUTPUT"
             echo "::notice::Merged dev, which has a new version, in ${URL}, which gets its own run. Pull before you push again."
