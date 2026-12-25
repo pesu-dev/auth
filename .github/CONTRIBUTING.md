@@ -184,7 +184,7 @@ new version is one of:
 
 The *Version check* in CI fails on anything else: an unchanged version, a skipped one such as `4.20.0`, or one that
 does not reset the numbers to its right, such as `4.19.1`. Only the automatic updates to the agent skills submodule,
-opened by the *Update agent skills* workflow or Dependabot, need no bump, as they change nothing in the image.
+opened by the *Update agent skills* workflow, need no bump, as they change nothing in the image.
 
 **If you forget**, a bot does it on your pull request: it raises a version you have not changed to the next minor, and
 updates `uv.lock` and `openapi.json` if they are out of date. It never changes a version you set, unless another pull

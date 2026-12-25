@@ -122,27 +122,25 @@ On Windows, turn on Developer Mode and run `git config --global core.symlinks tr
 so the links are checked out as links.
 
 Do not edit `AGENTS.md`, `.agents/` or `.claude/skills` here: open a pull request against
-pesu-dev/skills instead. When one that changes its `auth/` folder merges, pesu-dev/skills starts the
-*Update agent skills* workflow (`.github/workflows/update_skills.yml`), which opens a pull request here
-that updates the submodule, or updates the one already open. When its CI passes, the workflow merges
-it: the change was reviewed in pesu-dev/skills, so nobody has to approve it again.
+pesu-dev/skills instead. When one that changes its `auth/` folder, or `common/`, which every project
+shares, merges there, pesu-dev/skills starts the *Update agent skills* workflow
+(`.github/workflows/update_skills.yml`), which opens a pull request here that updates the submodule, or
+updates the one already open. When its CI passes, the workflow merges it: the change was reviewed in
+pesu-dev/skills, so nobody has to approve it again. A change to another project's folder starts nothing
+here.
 
 - **CI failed:** the pull request stays open. Re-running CI until it passes merges it.
 - **To hold one:** convert it to a draft. Once it is ready for review again, start the workflow by hand.
+  Closing it does not hold it: the daily check below opens it again.
 - **To undo one:** revert the change in pesu-dev/skills, which updates the submodule here again. A revert
-  here lasts only until the next change there.
+  here lasts a day at most, until the daily check.
 
-To start it by hand, which opens, updates or merges the pull request, whichever is due:
+pesu-dev/skills also starts the workflow once a day, in case a run was missed or failed. It opens, updates
+or merges the pull request, whichever is due, and does nothing if none is. To do the same by hand:
 
 ```bash
 gh workflow run update_skills.yml --repo pesu-dev/auth --ref dev
 ```
-
-Dependabot checks for updates on weekdays as well, in case that workflow did not run, and its pull
-requests wait for a maintainer. If the workflow's is still open by then, Dependabot opens a second one
-with the same update. Get the workflow's merged, and Dependabot closes its own once `dev` has the
-commit. If Dependabot's was merged first, start the workflow by hand: it rebuilds its pull request if
-there is a newer commit, and otherwise says there is nothing to do, and you can close the pull request.
 
 In GitHub Copilot, each role (planner, implementer, reviewer and so on) is also a custom agent you
 can pick from the agent picker or assign an issue to. They live in `.github/agents/`, which is
@@ -155,11 +153,8 @@ and commit the result:
 uv run python scripts/sync_agents.py
 ```
 
-Dependabot's submodule pull requests cannot do that themselves. If one fails `sync-agents`, start the
-*Update agent skills* workflow, whose pull request replaces it.
-
-Neither the workflow's nor Dependabot's submodule pull requests need a version bump, as long as they
-change only `.agents/` and `.github/`, which no image is built from. One you open yourself does.
+The workflow's pull requests need no version bump, as long as they change only `.agents/` and
+`.github/`, which no image is built from. One you open yourself does.
 
 To hand an issue to Copilot's cloud agent, assign it here: the agent opens its pull request from a
 `copilot/` branch of this repository, which is a pull request like any other. A maintainer may need
