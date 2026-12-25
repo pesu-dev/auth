@@ -270,8 +270,8 @@ the diff shows only what you meant to change, and commit the file:
 uv run python scripts/export_openapi.py
 ```
 
-If the file conflicts with `dev`, do not merge the JSON by hand: finish the rebase or merge with either side's file, then
-run the command again.
+If the file conflicts with `dev`, do not merge the JSON by hand: resolve the other files, run the command, which replaces
+the whole file, then stage it and finish the rebase or merge.
 
 The file has `0.0.0` in place of the version, because every pull request raises the version and would otherwise change the
 file. The running API reports its real version in `/openapi.json`.
