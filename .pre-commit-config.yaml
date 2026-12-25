@@ -70,6 +70,14 @@ repos:
         pass_filenames: false
         always_run: true
 
+      # openapi.json is generated from the app, and uv.lock pins the FastAPI and pydantic that generate it
+      - id: export-openapi
+        name: Check openapi.json matches the API
+        entry: uv run --frozen python scripts/export_openapi.py --check
+        language: system
+        files: ^(app/.*\.py|scripts/export_openapi\.py|openapi\.json|uv\.lock)$
+        pass_filenames: false
+
       - id: pytest
         name: Run Pytest
         # --all-groups: tests/unit/test_benchmark.py needs the benchmark group

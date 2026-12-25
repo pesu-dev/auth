@@ -116,6 +116,8 @@ How the submodule, its automatic updates and the generated agents work is descri
   be able to commit code that fails them, and CI runs the same hooks.
 - Add tests with every feature and bug fix. Coverage is measured over every Python file outside `tests/`, counting
   branches, and the gate is **100%**.
+- When you change the API, regenerate `openapi.json` with `uv run python scripts/export_openapi.py` and commit it. Do not
+  edit it by hand.
 - Never let a unit test reach PESU Academy; use the fixtures in `tests/unit/conftest.py`.
 - CI runs the live tests on every pull request. If you have a PESU Academy account to test with, run them locally too
   before you push a change to how the service talks to PESU Academy.

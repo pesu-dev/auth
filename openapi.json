@@ -1,0 +1,1864 @@
+{
+  "components": {
+    "schemas": {
+      "AuthenticationCountsModel": {
+        "description": "Model representing authentication request counts, split by whether profile data was requested.",
+        "properties": {
+          "total": {
+            "description": "Authentication requests received.",
+            "example": 774,
+            "title": "Authentication Requests",
+            "type": "integer"
+          },
+          "withProfile": {
+            "description": "Authentication requests that asked for profile data.",
+            "example": 134,
+            "title": "With Profile Data",
+            "type": "integer"
+          },
+          "withoutProfile": {
+            "description": "Authentication requests that did not ask for profile data.",
+            "example": 640,
+            "title": "Without Profile Data",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "withProfile",
+          "withoutProfile"
+        ],
+        "title": "AuthenticationCountsModel",
+        "type": "object"
+      },
+      "ErrorResponseModel": {
+        "description": "The body of every error this API renders, on every route.\n\nThe code says which error it is, and is what a client should branch on: codes are only ever added,\nnever renamed or reused, while a message may be reworded.",
+        "properties": {
+          "code": {
+            "description": "A stable, machine-readable code for the error. More may be added, so treat one you do not know by its HTTP status. One of: `VALIDATION_ERROR`, `REQUEST_BODY_PARSE_ERROR`, `INVALID_CREDENTIALS`, `METRICS_TOKEN_INVALID`, `ROUTE_NOT_FOUND`, `METHOD_NOT_ALLOWED`, `PROFILE_PARSE_ERROR`, `RATE_LIMITED`, `INTERNAL_ERROR`, `UPSTREAM_ERROR`, `PROFILE_FETCH_ERROR`, `UPSTREAM_UNAVAILABLE`, `PROFILE_UNAVAILABLE`, `SERVER_BUSY`, `HTTP_ERROR`.",
+            "example": "INVALID_CREDENTIALS",
+            "title": "Error Code",
+            "type": "string"
+          },
+          "message": {
+            "description": "A human-readable message saying what went wrong. It may be reworded, so do not match on it.",
+            "example": "Invalid username or password, or user does not exist.",
+            "title": "Error Message",
+            "type": "string"
+          },
+          "status": {
+            "const": false,
+            "description": "Always false for an error.",
+            "example": false,
+            "title": "Error Status",
+            "type": "boolean"
+          },
+          "timestamp": {
+            "description": "Time of the error, in IST (UTC+05:30).",
+            "example": "2024-07-28T22:30:10.103368+05:30",
+            "format": "date-time",
+            "title": "Error Timestamp",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "code",
+          "message",
+          "timestamp"
+        ],
+        "title": "ErrorResponseModel",
+        "type": "object"
+      },
+      "HealthModel": {
+        "description": "The body of a successful /health response. An error from /health is an ErrorResponseModel.",
+        "properties": {
+          "environment": {
+            "description": "The deployment this instance is running as, set by `PESU_AUTH_ENVIRONMENT`.",
+            "enum": [
+              "development",
+              "staging",
+              "production"
+            ],
+            "example": "development",
+            "title": "Environment",
+            "type": "string"
+          },
+          "message": {
+            "description": "A human-readable message providing information about the health status.",
+            "example": "ok",
+            "title": "Health Message",
+            "type": "string"
+          },
+          "status": {
+            "description": "Indicates whether the health request was successful.",
+            "example": true,
+            "title": "Health Status",
+            "type": "boolean"
+          },
+          "timestamp": {
+            "description": "Time of the health check, in IST (UTC+05:30).",
+            "example": "2024-07-28T22:30:10.103368+05:30",
+            "format": "date-time",
+            "title": "Health Check Timestamp",
+            "type": "string"
+          },
+          "version": {
+            "description": "The version of pesu-auth that is running.",
+            "example": "0.0.0",
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "message",
+          "timestamp",
+          "version",
+          "environment"
+        ],
+        "title": "HealthModel",
+        "type": "object"
+      },
+      "LatencyModel": {
+        "description": "Model representing aggregate request latency.",
+        "properties": {
+          "averageSeconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Mean seconds per request, or null when nothing has been recorded yet.",
+            "example": 0.5779,
+            "title": "Mean Latency"
+          },
+          "count": {
+            "description": "Number of requests whose latency was recorded.",
+            "example": 1284,
+            "title": "Observation Count",
+            "type": "integer"
+          },
+          "sumSeconds": {
+            "description": "Cumulative seconds spent answering requests.",
+            "example": 742.1841932,
+            "title": "Total Latency",
+            "type": "number"
+          }
+        },
+        "required": [
+          "sumSeconds",
+          "count"
+        ],
+        "title": "LatencyModel",
+        "type": "object"
+      },
+      "MetricsFormat": {
+        "description": "The representations the metrics endpoint can serve.",
+        "enum": [
+          "prometheus",
+          "json"
+        ],
+        "title": "MetricsFormat",
+        "type": "string"
+      },
+      "MetricsModel": {
+        "description": "Model representing a point-in-time view of the API's collected metrics.",
+        "properties": {
+          "authentication": {
+            "$ref": "#/components/schemas/AuthenticationCountsModel",
+            "description": "Authentication requests received, split by whether profile data was requested.",
+            "title": "Authentication Counts"
+          },
+          "authenticationResults": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Authentication attempts keyed by outcome: \"success\" or \"failure\". Why a failure happened is in errorsByType, which names the exception class.",
+            "example": {
+              "failure": 162,
+              "success": 612
+            },
+            "title": "Authentication Results",
+            "type": "object"
+          },
+          "errorsByType": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Counts of errors rendered by an exception handler, keyed by exception class name.",
+            "example": {
+              "AuthenticationError": 160,
+              "RequestValidationError": 12
+            },
+            "title": "Errors by Type",
+            "type": "object"
+          },
+          "failuresByFault": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Failed requests keyed by whose fault it was: \"client\" for 4xx, \"server\" for 5xx.",
+            "example": {
+              "client": 172,
+              "server": 10
+            },
+            "title": "Failures by Fault",
+            "type": "object"
+          },
+          "httpClients": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Upstream client lifecycle events. created minus closed is what is still open.",
+            "example": {
+              "closed": 776,
+              "created": 776
+            },
+            "title": "HTTP Clients",
+            "type": "object"
+          },
+          "latency": {
+            "$ref": "#/components/schemas/LatencyModel",
+            "description": "Aggregate latency across all routes.",
+            "title": "Request Latency"
+          },
+          "lifespanEvents": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Application startup and shutdown events seen by this process.",
+            "example": {
+              "startup": 1
+            },
+            "title": "Lifespan Events",
+            "type": "object"
+          },
+          "profileFieldFiltering": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Profile fetches keyed by whether the returned fields were narrowed: \"true\" or \"false\".",
+            "example": {
+              "false": 94,
+              "true": 40
+            },
+            "title": "Profile Field Filtering",
+            "type": "object"
+          },
+          "profileParseErrors": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Profile response problems keyed by reason: response_structure, unknown_campus_code, missing_field or unexpected_value. The last two are counted once per field.",
+            "example": {
+              "unknown_campus_code": 3
+            },
+            "title": "Profile Parse Errors",
+            "type": "object"
+          },
+          "requests": {
+            "$ref": "#/components/schemas/RequestCountsModel",
+            "description": "Request outcome counts.",
+            "title": "Request Counts"
+          },
+          "requestsByRoute": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/RouteMetricsModel"
+            },
+            "description": "Per-route traffic, keyed by \"METHOD route-template\". Unmatched paths collapse into \"<unmatched>\".",
+            "example": {
+              "POST /authenticate": {
+                "latency": {
+                  "averageSeconds": 0.9576,
+                  "count": 774,
+                  "sumSeconds": 741.2118
+                },
+                "requests": 774
+              }
+            },
+            "title": "Requests by Route",
+            "type": "object"
+          },
+          "requestsInFlight": {
+            "description": "Requests received but not yet answered. Explains why total can exceed success plus failed.",
+            "example": 1,
+            "title": "Requests in Flight",
+            "type": "integer"
+          },
+          "responsesByStatus": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Response counts keyed by HTTP status code.",
+            "example": {
+              "200": 1094,
+              "401": 160,
+              "502": 6
+            },
+            "title": "Responses by Status",
+            "type": "object"
+          },
+          "startTimeSeconds": {
+            "description": "Start time of this process since the Unix epoch, in seconds. Counters reset on restart.",
+            "example": 1757660400.12,
+            "title": "Process Start Time",
+            "type": "number"
+          },
+          "upstream": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/UpstreamOperationModel"
+            },
+            "description": "Calls made to PESU Academy, keyed by operation.",
+            "example": {
+              "login": {
+                "error": 2,
+                "latency": {
+                  "averageSeconds": 0.7995,
+                  "count": 776,
+                  "sumSeconds": 620.4
+                },
+                "responsesByStatus": {
+                  "200": 774
+                },
+                "success": 774
+              }
+            },
+            "title": "Upstream Calls",
+            "type": "object"
+          },
+          "upstreamCircuitState": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "State of the circuit breaker in front of each call to PESU Academy, keyed by operation (login, profile_fetch): 0 closed, 1 half-open, 2 open. A state changes only when a request arrives, so it still reads 2 after the cool-down until the next request is let through as the trial.",
+            "example": {
+              "login": 0,
+              "profile_fetch": 0
+            },
+            "title": "Upstream Circuit State",
+            "type": "object"
+          },
+          "uptimeSeconds": {
+            "description": "Seconds since this process started collecting.",
+            "example": 3612.44,
+            "title": "Uptime",
+            "type": "number"
+          },
+          "validationErrorsByField": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Request validation failures keyed by the field that failed.",
+            "example": {
+              "password": 4,
+              "username": 8
+            },
+            "title": "Validation Errors by Field",
+            "type": "object"
+          }
+        },
+        "required": [
+          "startTimeSeconds",
+          "uptimeSeconds",
+          "requests",
+          "latency",
+          "authentication",
+          "responsesByStatus",
+          "requestsByRoute",
+          "errorsByType",
+          "requestsInFlight",
+          "failuresByFault",
+          "validationErrorsByField",
+          "authenticationResults",
+          "profileFieldFiltering",
+          "profileParseErrors",
+          "upstream",
+          "upstreamCircuitState",
+          "httpClients",
+          "lifespanEvents"
+        ],
+        "title": "MetricsModel",
+        "type": "object"
+      },
+      "ProfileModel": {
+        "description": "The user's profile, returned after a successful login when it was requested.\n\nOnly the fields below can be requested; any other name is a 400. Every requested field is present,\nand is null when PESU Academy has no value for it, does not send it, or sends it in an unexpected shape.",
+        "properties": {
+          "branch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Full name of the branch the user is pursuing.",
+            "example": "Computer Science and Engineering",
+            "title": "Branch"
+          },
+          "branchShortCode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Abbreviation of the branch, as PESU Academy writes it.",
+            "example": "CSE",
+            "title": "Branch Short Code"
+          },
+          "campus": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Name of the campus's institute, as PESU Academy writes it.",
+            "example": "PES University (Ring Road)",
+            "title": "Campus"
+          },
+          "campusCode": {
+            "anyOf": [
+              {
+                "enum": [
+                  1,
+                  2
+                ],
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Code of the campus: 1 for PES University (Ring Road), 2 for PES University (Electronic City). Null for a campus whose name is not one of those.",
+            "example": 1,
+            "title": "Campus Code"
+          },
+          "dateOfBirth": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Date of birth of the user, as YYYY-MM-DD.",
+            "example": "2002-01-31",
+            "title": "Date of Birth"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Email address registered with PESU.",
+            "example": "johndoe@gmail.com",
+            "title": "Email"
+          },
+          "firstName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "First name of the user.",
+            "example": "John",
+            "title": "First Name"
+          },
+          "gender": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Gender of the user, as recorded by PESU.",
+            "example": "Male",
+            "title": "Gender"
+          },
+          "lastName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Last name of the user.",
+            "example": "Doe",
+            "title": "Last Name"
+          },
+          "middleName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Middle name of the user. Null when the user has none.",
+            "example": "Michael",
+            "title": "Middle Name"
+          },
+          "mobile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Mobile number registered with PESU.",
+            "example": "1234567890",
+            "title": "Mobile Number"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Full name of the user.",
+            "example": "John Doe",
+            "title": "Full Name"
+          },
+          "prn": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "PRN of the user: PES, the campus digit, the year of joining and a 5-digit number. Null when PESU Academy does not return one.",
+            "example": "PES1202000001",
+            "title": "PRN"
+          },
+          "program": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Abbreviation of the academic program the user is enrolled in, as PESU Academy writes it.",
+            "example": "B.Tech.",
+            "title": "Program"
+          },
+          "section": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Current section, as PESU Academy writes it. Null when the user has graduated.",
+            "example": "Section C",
+            "title": "Section"
+          },
+          "semester": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Current semester, as PESU Academy writes it. Null when the user has graduated.",
+            "example": "Sem-2",
+            "title": "Semester"
+          },
+          "srn": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "SRN of the user: PES, the campus digit, the program, the last two digits of the year of joining, the branch and a 3-digit number. For students who joined before SRNs were introduced, it is the same as their PRN.",
+            "example": "PES1UG20CS001",
+            "title": "SRN"
+          }
+        },
+        "title": "ProfileModel",
+        "type": "object"
+      },
+      "RequestCountsModel": {
+        "description": "Model representing request outcome counts.",
+        "properties": {
+          "failed": {
+            "description": "Requests answered with a status of 400 or above.",
+            "example": 182,
+            "title": "Failed Requests",
+            "type": "integer"
+          },
+          "success": {
+            "description": "Requests answered with a status below 400.",
+            "example": 1102,
+            "title": "Successful Requests",
+            "type": "integer"
+          },
+          "total": {
+            "description": "Requests received.",
+            "example": 1284,
+            "title": "Total Requests",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "success",
+          "failed"
+        ],
+        "title": "RequestCountsModel",
+        "type": "object"
+      },
+      "RequestModel": {
+        "additionalProperties": false,
+        "description": "Model representing the student's authentication request.",
+        "properties": {
+          "fields": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "name",
+                    "prn",
+                    "srn",
+                    "program",
+                    "branch",
+                    "semester",
+                    "section",
+                    "email",
+                    "mobile",
+                    "campusCode",
+                    "campus",
+                    "firstName",
+                    "middleName",
+                    "lastName",
+                    "branchShortCode",
+                    "gender",
+                    "dateOfBirth"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Which profile fields to return, from those listed in `ProfileModel`. Every field is returned when this is omitted or `null`. A list can only be given when `profile` is `true`; otherwise the request is rejected with a 400. Repeated names are ignored. Fields come back in `ProfileModel`'s order, whatever order they are asked for in, and a name that is not in `ProfileModel` is rejected.",
+            "example": [
+              "name",
+              "email",
+              "campus",
+              "branch",
+              "semester",
+              "firstName",
+              "mobile"
+            ],
+            "title": "Profile Fields"
+          },
+          "password": {
+            "description": "User's password, up to 128 characters, counted exactly as typed. It is sent only to PESU Academy, and never stored or logged.",
+            "example": "mySecurePassword123",
+            "maxLength": 128,
+            "title": "Password",
+            "type": "string"
+          },
+          "profile": {
+            "default": false,
+            "description": "Whether to also return the user's profile. Fetching it is a second call to PESU Academy, so the request takes longer.",
+            "example": true,
+            "title": "Profile Flag",
+            "type": "boolean"
+          },
+          "username": {
+            "description": "User's identifier for authentication. Can be SRN, PRN, email, or phone number, up to 96 characters.",
+            "example": "PES1201800001",
+            "maxLength": 96,
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "username",
+          "password"
+        ],
+        "title": "RequestModel",
+        "type": "object"
+      },
+      "ResponseModel": {
+        "description": "The body of a successful /authenticate response. The profile is present only if it was requested.\n\nAn error is an ErrorResponseModel instead, like every other error this API renders.",
+        "properties": {
+          "message": {
+            "description": "A human-readable message providing information about the authentication status.",
+            "example": "Login successful.",
+            "title": "Authentication Message",
+            "type": "string"
+          },
+          "profile": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProfileModel"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The user's profile, present only when the login succeeded and the profile was requested.",
+            "title": "User Profile Data"
+          },
+          "status": {
+            "description": "Indicates whether the authentication request was successful.",
+            "example": true,
+            "title": "Authentication Status",
+            "type": "boolean"
+          },
+          "timestamp": {
+            "description": "Timestamp of the authentication attempt, in IST (UTC+05:30).",
+            "example": "2024-07-28T22:30:10.103368+05:30",
+            "format": "date-time",
+            "title": "Authentication Timestamp",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "message",
+          "timestamp"
+        ],
+        "title": "ResponseModel",
+        "type": "object"
+      },
+      "RouteMetricsModel": {
+        "description": "Model representing the traffic served by a single route.",
+        "properties": {
+          "latency": {
+            "$ref": "#/components/schemas/LatencyModel",
+            "description": "Aggregate latency for this route.",
+            "title": "Route Latency"
+          },
+          "requests": {
+            "description": "Requests matched to this route.",
+            "example": 774,
+            "title": "Route Requests",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "requests",
+          "latency"
+        ],
+        "title": "RouteMetricsModel",
+        "type": "object"
+      },
+      "UpstreamOperationModel": {
+        "description": "Model representing one kind of call made to PESU Academy.",
+        "properties": {
+          "cancelled": {
+            "description": "Calls abandoned because the caller disconnected or the process shut down.",
+            "example": 1,
+            "title": "Cancelled Calls",
+            "type": "integer"
+          },
+          "error": {
+            "description": "Calls that raised, including timeouts and connection failures.",
+            "example": 4,
+            "title": "Failed Calls",
+            "type": "integer"
+          },
+          "latency": {
+            "$ref": "#/components/schemas/LatencyModel",
+            "description": "Aggregate seconds spent waiting on this operation.",
+            "title": "Upstream Latency"
+          },
+          "responsesByStatus": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Upstream response counts keyed by HTTP status code.",
+            "example": {
+              "200": 1280
+            },
+            "title": "Responses by Status",
+            "type": "object"
+          },
+          "success": {
+            "description": "Calls that returned without raising.",
+            "example": 1280,
+            "title": "Successful Calls",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "success",
+          "error",
+          "cancelled",
+          "latency",
+          "responsesByStatus"
+        ],
+        "title": "UpstreamOperationModel",
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "MetricsToken": {
+        "description": "Set the METRICS_TOKEN environment variable on the server to require this token. While it is unset the endpoint is open and any credential here is ignored.",
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "description": "A simple and lightweight API to authenticate PESU credentials using PESU Academy",
+    "title": "PESUAuth API",
+    "version": "0.0.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/authenticate": {
+      "post": {
+        "description": "Authenticate a user with their PESU credentials, and optionally return their profile.\n\nThe credentials are checked by signing in to PESU Academy. They are never stored or logged.\n\nRequests are rate-limited per client IP address, and failed logins per username; a request over\neither limit gets a 429 without reaching PESU Academy. While PESU Academy is failing, or too many\nlogins are already in progress, a request gets a 503 instead; while only its profile calls are\nfailing, only a request for the profile does. Both carry a Retry-After header with the seconds to\nwait.\n\nRequest body parameters:\n- username (str): The user's SRN, PRN, email address, or phone number.\n- password (str): The user's password.\n- profile (bool, optional): Whether to also return the user's profile. Fetching it is a second\n  call to PESU Academy, so the request takes longer. Defaults to false.\n- fields (List[str], optional): Which profile fields to return, from those listed in\n  `ProfileModel`. Every field is returned when it is omitted. Only used when `profile` is true.\n  Fields come back in `ProfileModel`'s order, whatever order they are asked for in, and a name\n  that is not in `ProfileModel` is a 400.\n\nEvery requested profile field is in the response, and is `null` when PESU Academy has no value\nfor it, does not send it, or sends it in an unexpected shape.",
+        "operationId": "authenticate_authenticate_post",
+        "parameters": [
+          {
+            "description": "Optional correlation ID (1–128 ASCII letters, digits, `.`, `_`, or `-`). The server prefers a valid `Rndr-Id` supplied by Render, then a valid caller ID. If neither is valid, it generates a UUIDv4 hex ID. The server ignores invalid IDs and processes the request.",
+            "in": "header",
+            "name": "X-Request-ID",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "examples": {
+                "basic_prn_auth": {
+                  "description": "Authentication with a PRN, without requesting the profile",
+                  "summary": "Authentication with a PRN",
+                  "value": {
+                    "password": "mySecurePassword123",
+                    "username": "PES1202000001"
+                  }
+                },
+                "basic_srn_auth": {
+                  "description": "Authentication with an SRN, without requesting the profile",
+                  "summary": "Simple Authentication",
+                  "value": {
+                    "password": "mySecurePassword123",
+                    "profile": false,
+                    "username": "PES1UG20CS001"
+                  }
+                },
+                "email_auth_with_profile": {
+                  "description": "Authentication with an email address, requesting every profile field",
+                  "summary": "Authentication with Full Profile",
+                  "value": {
+                    "password": "mySecurePassword123",
+                    "profile": true,
+                    "username": "johndoe@gmail.com"
+                  }
+                },
+                "phone_auth_selective_fields": {
+                  "description": "Authentication with a phone number, requesting only some profile fields",
+                  "summary": "Authentication with Selected Fields",
+                  "value": {
+                    "fields": [
+                      "name",
+                      "email",
+                      "campus",
+                      "branch",
+                      "semester",
+                      "firstName",
+                      "mobile"
+                    ],
+                    "password": "mySecurePassword123",
+                    "profile": true,
+                    "username": "1234567890"
+                  }
+                }
+              },
+              "schema": {
+                "$ref": "#/components/schemas/RequestModel"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "authentication_only": {
+                    "summary": "Simple Authentication",
+                    "value": {
+                      "message": "Login successful.",
+                      "status": true,
+                      "timestamp": "2024-07-28T22:30:10.103368+05:30"
+                    }
+                  },
+                  "authentication_with_profile": {
+                    "description": "Every field is always present, and is null when PESU Academy has no value for it, does not send it, or sends it in an unexpected shape: for example semester and section for a student who has graduated, or middleName for one who has none.",
+                    "summary": "Authentication with Full Profile",
+                    "value": {
+                      "message": "Login successful.",
+                      "profile": {
+                        "branch": "Computer Science and Engineering",
+                        "branchShortCode": "CSE",
+                        "campus": "PES University (Ring Road)",
+                        "campusCode": 1,
+                        "dateOfBirth": "2002-01-31",
+                        "email": "johndoe@gmail.com",
+                        "firstName": "John",
+                        "gender": "Male",
+                        "lastName": "Doe",
+                        "middleName": "Michael",
+                        "mobile": "1234567890",
+                        "name": "John Doe",
+                        "prn": "PES1202000001",
+                        "program": "B.Tech.",
+                        "section": "Section C",
+                        "semester": "Sem-2",
+                        "srn": "PES1UG20CS001"
+                      },
+                      "status": true,
+                      "timestamp": "2024-07-28T22:30:10.103368+05:30"
+                    }
+                  },
+                  "authentication_with_profile_graduated": {
+                    "description": "A student who has graduated: PESU Academy has no current semester or section for them, so those are null, as is middleName for a student with none. For students who joined before SRNs existed, srn is the same as prn.",
+                    "summary": "Authentication with Full Profile, Graduated Student",
+                    "value": {
+                      "message": "Login successful.",
+                      "profile": {
+                        "branch": "Electronics and Communication Engineering",
+                        "branchShortCode": "ECE",
+                        "campus": "PES University (Ring Road)",
+                        "campusCode": 1,
+                        "dateOfBirth": "2000-05-14",
+                        "email": "janesmith@gmail.com",
+                        "firstName": "Jane",
+                        "gender": "Female",
+                        "lastName": "Smith",
+                        "middleName": null,
+                        "mobile": "9876543210",
+                        "name": "Jane Smith",
+                        "prn": "PES1201800001",
+                        "program": "B.Tech.",
+                        "section": null,
+                        "semester": null,
+                        "srn": "PES1201800001"
+                      },
+                      "status": true,
+                      "timestamp": "2024-07-28T22:30:10.103368+05:30"
+                    }
+                  },
+                  "authentication_with_selected_fields": {
+                    "description": "Only the requested fields, in the order the full profile lists them.",
+                    "summary": "Authentication with Selected Fields",
+                    "value": {
+                      "message": "Login successful.",
+                      "profile": {
+                        "branch": "Computer Science and Engineering",
+                        "campus": "PES University (Ring Road)",
+                        "email": "johndoe@gmail.com",
+                        "firstName": "John",
+                        "mobile": "1234567890",
+                        "name": "John Doe",
+                        "semester": "Sem-2"
+                      },
+                      "status": true,
+                      "timestamp": "2024-07-28T22:30:10.103368+05:30"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ResponseModel"
+                }
+              }
+            },
+            "description": "Successful Authentication",
+            "headers": {
+              "Cache-Control": {
+                "description": "Directs clients and proxies not to store any part of the response.",
+                "schema": {
+                  "example": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "description": "Correlation ID for this request, included in application logs. The server prefers a valid `Rndr-Id` supplied by Render, then a valid caller `X-Request-ID`. If neither is valid, it generates a UUIDv4 hex ID.",
+                "schema": {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9._-]+$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "empty_username": {
+                    "summary": "Empty username",
+                    "value": {
+                      "code": "VALIDATION_ERROR",
+                      "message": "Could not validate request data - body.username: Value error, Username cannot be empty.",
+                      "status": false,
+                      "timestamp": "2024-07-28T22:30:10.103368+05:30"
+                    }
+                  },
+                  "fields_without_profile": {
+                    "summary": "Fields without profile set to true",
+                    "value": {
+                      "code": "VALIDATION_ERROR",
+                      "message": "Could not validate request data - body.fields: Value error, Fields can only be requested when profile is true.",
+                      "status": false,
+                      "timestamp": "2024-07-28T22:30:10.103368+05:30"
+                    }
+                  },
+                  "invisible_characters_in_username": {
+                    "summary": "Line break or other invisible character in the username",
+                    "value": {
+                      "code": "VALIDATION_ERROR",
+                      "message": "Could not validate request data - body.username: Value error, Username can only contain visible characters.",
+                      "status": false,
+                      "timestamp": "2024-07-28T22:30:10.103368+05:30"
+                    }
+                  },
+                  "missing_field": {
+                    "summary": "Missing password",
+                    "value": {
+                      "code": "VALIDATION_ERROR",
+                      "message": "Could not validate request data - body.password: Field required",
+                      "status": false,
+                      "timestamp": "2024-07-28T22:30:10.103368+05:30"
+                    }
+                  },
+                  "password_too_long": {
+                    "summary": "Password too long",
+                    "value": {
+                      "code": "VALIDATION_ERROR",
+                      "message": "Could not validate request data - body.password: String should have at most 128 characters",
+                      "status": false,
+                      "timestamp": "2024-07-28T22:30:10.103368+05:30"
+                    }
+                  },
+                  "unknown_key": {
+                    "summary": "Unknown key in the request body",
+                    "value": {
+                      "code": "VALIDATION_ERROR",
+                      "message": "Could not validate request data - body.extra: Extra inputs are not permitted",
+                      "status": false,
+                      "timestamp": "2024-07-28T22:30:10.103368+05:30"
+                    }
+                  },
+                  "unknown_profile_field": {
+                    "summary": "Unknown profile field",
+                    "value": {
+                      "code": "VALIDATION_ERROR",
+                      "message": "Could not validate request data - body.fields.0: Input should be 'name', 'prn', 'srn', 'program', 'branch', 'semester', 'section', 'email', 'mobile', 'campusCode', 'campus', 'firstName', 'middleName', 'lastName', 'branchShortCode', 'gender' or 'dateOfBirth'",
+                      "status": false,
+                      "timestamp": "2024-07-28T22:30:10.103368+05:30"
+                    }
+                  },
+                  "unreadable_body": {
+                    "summary": "Body that cannot be read",
+                    "value": {
+                      "code": "REQUEST_BODY_PARSE_ERROR",
+                      "message": "Could not parse request body.",
+                      "status": false,
+                      "timestamp": "2024-07-28T22:30:10.103368+05:30"
+                    }
+                  },
+                  "username_too_long": {
+                    "summary": "Username too long",
+                    "value": {
+                      "code": "VALIDATION_ERROR",
+                      "message": "Could not validate request data - body.username: String should have at most 96 characters",
+                      "status": false,
+                      "timestamp": "2024-07-28T22:30:10.103368+05:30"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseModel"
+                }
+              }
+            },
+            "description": "Bad Request - The request body failed validation: a body that is not valid JSON, a missing, empty, over-long or invalid username or password, a value of the wrong type, an unknown key, an unknown profile field, an empty fields list, or fields without profile set to true. The message names each field that failed and why. A body that cannot be read at all, such as JSON that is not valid UTF-8, gets a fixed message and a code of its own instead.",
+            "headers": {
+              "Cache-Control": {
+                "description": "Directs clients and proxies not to store any part of the response.",
+                "schema": {
+                  "example": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "description": "Correlation ID for this request, included in application logs. The server prefers a valid `Rndr-Id` supplied by Render, then a valid caller `X-Request-ID`. If neither is valid, it generates a UUIDv4 hex ID.",
+                "schema": {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9._-]+$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "INVALID_CREDENTIALS",
+                  "message": "Invalid username or password, or user does not exist.",
+                  "status": false,
+                  "timestamp": "2024-07-28T22:30:10.103368+05:30"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseModel"
+                }
+              }
+            },
+            "description": "Unauthorized - PESU Academy rejected the credentials: a wrong password, or a user that does not exist.",
+            "headers": {
+              "Cache-Control": {
+                "description": "Directs clients and proxies not to store any part of the response.",
+                "schema": {
+                  "example": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "description": "Correlation ID for this request, included in application logs. The server prefers a valid `Rndr-Id` supplied by Render, then a valid caller `X-Request-ID`. If neither is valid, it generates a UUIDv4 hex ID.",
+                "schema": {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9._-]+$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "PROFILE_PARSE_ERROR",
+                  "message": "Failed to parse the profile response from PESU Academy.",
+                  "status": false,
+                  "timestamp": "2024-07-28T22:30:10.103368+05:30"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseModel"
+                }
+              }
+            },
+            "description": "Unprocessable Entity - PESU Academy's profile response could not be parsed, or reported success without any STUDENT_INFO, which means their API changed. Only when the profile was requested.",
+            "headers": {
+              "Cache-Control": {
+                "description": "Directs clients and proxies not to store any part of the response.",
+                "schema": {
+                  "example": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "description": "Correlation ID for this request, included in application logs. The server prefers a valid `Rndr-Id` supplied by Render, then a valid caller `X-Request-ID`. If neither is valid, it generates a UUIDv4 hex ID.",
+                "schema": {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9._-]+$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "RATE_LIMITED",
+                  "message": "Too many requests. Please try again later.",
+                  "status": false,
+                  "timestamp": "2024-07-28T22:30:10.103368+05:30"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseModel"
+                }
+              }
+            },
+            "description": "Too Many Requests - The request was turned away before reaching PESU Academy: the client has sent too many requests (20 a minute by default), or the username has had too many failed logins (5 in 15 minutes by default). While a username is over its limit, its right password is turned away too. Retry-After says how many seconds to wait.",
+            "headers": {
+              "Cache-Control": {
+                "description": "Directs clients and proxies not to store any part of the response.",
+                "schema": {
+                  "example": "no-store",
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait before trying again: a whole number, at least 1.",
+                "schema": {
+                  "example": 30,
+                  "minimum": 1.0,
+                  "type": "integer"
+                }
+              },
+              "X-Request-ID": {
+                "description": "Correlation ID for this request, included in application logs. The server prefers a valid `Rndr-Id` supplied by Render, then a valid caller `X-Request-ID`. If neither is valid, it generates a UUIDv4 hex ID.",
+                "schema": {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9._-]+$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "INTERNAL_ERROR",
+                  "message": "Internal Server Error. Please try again later.",
+                  "status": false,
+                  "timestamp": "2024-07-28T22:30:10.103368+05:30"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseModel"
+                }
+              }
+            },
+            "description": "Internal Server Error",
+            "headers": {
+              "Cache-Control": {
+                "description": "Directs clients and proxies not to store any part of the response.",
+                "schema": {
+                  "example": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "description": "Correlation ID for this request, included in application logs. The server prefers a valid `Rndr-Id` supplied by Render, then a valid caller `X-Request-ID`. If neither is valid, it generates a UUIDv4 hex ID.",
+                "schema": {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9._-]+$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "502": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "profile_fetch_error": {
+                    "description": "The login succeeded, but the profile could not be fetched, or PESU Academy declined to serve it, as it does for an account that is not a student's.",
+                    "summary": "Profile fetching failed",
+                    "value": {
+                      "code": "PROFILE_FETCH_ERROR",
+                      "message": "Failed to fetch the student profile from PESU Academy.",
+                      "status": false,
+                      "timestamp": "2024-07-28T22:30:10.103368+05:30"
+                    }
+                  },
+                  "upstream_error": {
+                    "summary": "Login could not be completed",
+                    "value": {
+                      "code": "UPSTREAM_ERROR",
+                      "message": "PESU Academy could not be reached or returned an unexpected response.",
+                      "status": false,
+                      "timestamp": "2024-07-28T22:30:10.103368+05:30"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseModel"
+                }
+              }
+            },
+            "description": "Bad Gateway - PESU Academy could not be reached, timed out, or answered the login or profile request unexpectedly, or declined to serve the profile.",
+            "headers": {
+              "Cache-Control": {
+                "description": "Directs clients and proxies not to store any part of the response.",
+                "schema": {
+                  "example": "no-store",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "description": "Correlation ID for this request, included in application logs. The server prefers a valid `Rndr-Id` supplied by Render, then a valid caller `X-Request-ID`. If neither is valid, it generates a UUIDv4 hex ID.",
+                "schema": {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9._-]+$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "examples": {
+                  "profile_unavailable": {
+                    "description": "Only the profile calls failed several times in a row, so a request for the profile is answered at once for 30 seconds, without logging in. The same request without the profile is still sent to PESU Academy.",
+                    "summary": "PESU Academy's profile calls have been failing",
+                    "value": {
+                      "code": "PROFILE_UNAVAILABLE",
+                      "message": "PESU Academy cannot return profiles right now. Please try again later, or log in without the profile.",
+                      "status": false,
+                      "timestamp": "2024-07-28T22:30:10.103368+05:30"
+                    }
+                  },
+                  "server_busy": {
+                    "summary": "Too many logins in progress",
+                    "value": {
+                      "code": "SERVER_BUSY",
+                      "message": "The server is busy. Please try again later.",
+                      "status": false,
+                      "timestamp": "2024-07-28T22:30:10.103368+05:30"
+                    }
+                  },
+                  "upstream_unavailable": {
+                    "description": "PESU Academy failed several calls in a row, so calls to it are paused for 30 seconds. Then one request is let through to try it again.",
+                    "summary": "PESU Academy has been failing",
+                    "value": {
+                      "code": "UPSTREAM_UNAVAILABLE",
+                      "message": "PESU Academy is currently unavailable. Please try again later.",
+                      "status": false,
+                      "timestamp": "2024-07-28T22:30:10.103368+05:30"
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseModel"
+                }
+              }
+            },
+            "description": "Service Unavailable - The request was not sent to PESU Academy: it has been failing, so calls to it are paused for a while, or too many logins are already in progress. While only its profile calls are failing, only a request for the profile gets this. Retry-After says how many seconds to wait.",
+            "headers": {
+              "Cache-Control": {
+                "description": "Directs clients and proxies not to store any part of the response.",
+                "schema": {
+                  "example": "no-store",
+                  "type": "string"
+                }
+              },
+              "Retry-After": {
+                "description": "Seconds to wait before trying again: a whole number, at least 1.",
+                "schema": {
+                  "example": 30,
+                  "minimum": 1.0,
+                  "type": "integer"
+                }
+              },
+              "X-Request-ID": {
+                "description": "Correlation ID for this request, included in application logs. The server prefers a valid `Rndr-Id` supplied by Render, then a valid caller `X-Request-ID`. If neither is valid, it generates a UUIDv4 hex ID.",
+                "schema": {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9._-]+$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Authenticate",
+        "tags": [
+          "Authentication"
+        ]
+      }
+    },
+    "/health": {
+      "get": {
+        "description": "Health check endpoint.",
+        "operationId": "health_health_get",
+        "parameters": [
+          {
+            "description": "Optional correlation ID (1–128 ASCII letters, digits, `.`, `_`, or `-`). The server prefers a valid `Rndr-Id` supplied by Render, then a valid caller ID. If neither is valid, it generates a UUIDv4 hex ID. The server ignores invalid IDs and processes the request.",
+            "in": "header",
+            "name": "X-Request-ID",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "environment": "development",
+                  "message": "ok",
+                  "status": true,
+                  "timestamp": "2024-07-28T22:30:10.103368+05:30",
+                  "version": "0.0.0"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/HealthModel"
+                }
+              }
+            },
+            "description": "Successful Health Check.",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation ID for this request, included in application logs. The server prefers a valid `Rndr-Id` supplied by Render, then a valid caller `X-Request-ID`. If neither is valid, it generates a UUIDv4 hex ID.",
+                "schema": {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9._-]+$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "INTERNAL_ERROR",
+                  "message": "Internal Server Error. Please try again later.",
+                  "status": false,
+                  "timestamp": "2024-07-28T22:30:10.103368+05:30"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseModel"
+                }
+              }
+            },
+            "description": "Internal Server Error.",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation ID for this request, included in application logs. The server prefers a valid `Rndr-Id` supplied by Render, then a valid caller `X-Request-ID`. If neither is valid, it generates a UUIDv4 hex ID.",
+                "schema": {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9._-]+$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Health",
+        "tags": [
+          "Monitoring"
+        ]
+      }
+    },
+    "/metrics": {
+      "get": {
+        "description": "Expose the collected metrics.\n\nQuery parameters:\n- fmt (str, optional): `prometheus` for the text exposition format (the default, since that is\n  what a scraper expects from this path), or `json` for the same counters as JSON.",
+        "operationId": "metrics_endpoint_metrics_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "fmt",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/MetricsFormat",
+              "default": "prometheus"
+            }
+          },
+          {
+            "description": "Optional correlation ID (1–128 ASCII letters, digits, `.`, `_`, or `-`). The server prefers a valid `Rndr-Id` supplied by Render, then a valid caller ID. If neither is valid, it generates a UUIDv4 hex ID. The server ignores invalid IDs and processes the request.",
+            "in": "header",
+            "name": "X-Request-ID",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "authentication": {
+                    "total": 774,
+                    "withProfile": 134,
+                    "withoutProfile": 640
+                  },
+                  "authenticationResults": {
+                    "failure": 169,
+                    "success": 604
+                  },
+                  "errorsByType": {
+                    "AuthenticationError": 160,
+                    "ProfileFetchError": 3,
+                    "RequestValidationError": 12,
+                    "RuntimeError": 4,
+                    "UpstreamError": 2
+                  },
+                  "failuresByFault": {
+                    "client": 172,
+                    "server": 9
+                  },
+                  "httpClients": {
+                    "closed": 773,
+                    "created": 774
+                  },
+                  "latency": {
+                    "averageSeconds": 1.2874208885424785,
+                    "count": 1283,
+                    "sumSeconds": 1651.761
+                  },
+                  "lifespanEvents": {
+                    "startup": 1
+                  },
+                  "profileFieldFiltering": {
+                    "false": 90,
+                    "true": 40
+                  },
+                  "profileParseErrors": {
+                    "missing_field": 2,
+                    "unexpected_value": 1,
+                    "unknown_campus_code": 3
+                  },
+                  "requests": {
+                    "failed": 181,
+                    "success": 1102,
+                    "total": 1284
+                  },
+                  "requestsByRoute": {
+                    "GET /": {
+                      "latency": {
+                        "averageSeconds": 0.01,
+                        "count": 8,
+                        "sumSeconds": 0.08
+                      },
+                      "requests": 8
+                    },
+                    "GET /health": {
+                      "latency": {
+                        "averageSeconds": 0.0013675496688741722,
+                        "count": 302,
+                        "sumSeconds": 0.413
+                      },
+                      "requests": 302
+                    },
+                    "GET /metrics": {
+                      "latency": {
+                        "averageSeconds": 0.002,
+                        "count": 180,
+                        "sumSeconds": 0.36
+                      },
+                      "requests": 180
+                    },
+                    "GET /readme": {
+                      "latency": {
+                        "averageSeconds": 0.001,
+                        "count": 8,
+                        "sumSeconds": 0.008
+                      },
+                      "requests": 8
+                    },
+                    "POST /authenticate": {
+                      "latency": {
+                        "averageSeconds": 2.1030573248407642,
+                        "count": 785,
+                        "sumSeconds": 1650.9
+                      },
+                      "requests": 786
+                    }
+                  },
+                  "requestsInFlight": 1,
+                  "responsesByStatus": {
+                    "200": 1094,
+                    "308": 8,
+                    "400": 12,
+                    "401": 160,
+                    "500": 4,
+                    "502": 5
+                  },
+                  "startTimeSeconds": 1757660400.12,
+                  "upstream": {
+                    "login": {
+                      "cancelled": 0,
+                      "error": 2,
+                      "latency": {
+                        "averageSeconds": 2.0526520051746444,
+                        "count": 773,
+                        "sumSeconds": 1586.7
+                      },
+                      "responsesByStatus": {
+                        "200": 611,
+                        "401": 160
+                      },
+                      "success": 771
+                    },
+                    "profile_fetch": {
+                      "cancelled": 0,
+                      "error": 1,
+                      "latency": {
+                        "averageSeconds": 0.4,
+                        "count": 133,
+                        "sumSeconds": 53.2
+                      },
+                      "responsesByStatus": {
+                        "200": 130,
+                        "502": 2
+                      },
+                      "success": 132
+                    }
+                  },
+                  "upstreamCircuitState": {
+                    "login": 0,
+                    "profile_fetch": 0
+                  },
+                  "uptimeSeconds": 86400.0,
+                  "validationErrorsByField": {
+                    "password": 4,
+                    "username": 8
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/MetricsModel"
+                }
+              },
+              "text/plain": {
+                "example": "# HELP pesu_auth_requests_total HTTP requests received.\n# TYPE pesu_auth_requests_total counter\npesu_auth_requests_total 1284\n# HELP pesu_auth_requests_success_total HTTP requests answered with a status below 400.\n# TYPE pesu_auth_requests_success_total counter\npesu_auth_requests_success_total 1102\n# HELP pesu_auth_requests_failed_total HTTP requests answered with a status of 400 or above.\n# TYPE pesu_auth_requests_failed_total counter\npesu_auth_requests_failed_total 181\n# HELP pesu_auth_responses_total HTTP responses, by status code.\n# TYPE pesu_auth_responses_total counter\npesu_auth_responses_total{status=\"200\"} 1094\n# HELP pesu_auth_route_requests_total HTTP requests, by matched route and method.\n# TYPE pesu_auth_route_requests_total counter\npesu_auth_route_requests_total{method=\"GET\",route=\"/\"} 8\n# HELP pesu_auth_errors_total Errors rendered by an exception handler, by exception class.\n# TYPE pesu_auth_errors_total counter\npesu_auth_errors_total{type=\"AuthenticationError\"} 160\n# HELP pesu_auth_authentication_requests_total Authentication requests, by whether profile data was requested.\n# TYPE pesu_auth_authentication_requests_total counter\npesu_auth_authentication_requests_total{profile=\"false\"} 640\n# HELP pesu_auth_authentication_results_total Authentication attempts, by outcome. errors_total says why one failed.\n# TYPE pesu_auth_authentication_results_total counter\npesu_auth_authentication_results_total{result=\"failure\"} 169\n# HELP pesu_auth_profile_field_filtering_total Profile fetches, by whether the caller narrowed the fields returned.\n# TYPE pesu_auth_profile_field_filtering_total counter\npesu_auth_profile_field_filtering_total{enabled=\"false\"} 90\n# HELP pesu_auth_profile_parse_errors_total Profile problems, keyed by what was missing, unreadable or unmapped.\n# TYPE pesu_auth_profile_parse_errors_total counter\npesu_auth_profile_parse_errors_total{reason=\"unknown_campus_code\"} 3\n# HELP pesu_auth_validation_errors_total Request validation failures, by the field that failed.\n# TYPE pesu_auth_validation_errors_total counter\npesu_auth_validation_errors_total{field=\"password\"} 4\n# HELP pesu_auth_failures_total Failed requests, by whose fault it was: the caller's (4xx) or ours (5xx).\n# TYPE pesu_auth_failures_total counter\npesu_auth_failures_total{fault=\"client\"} 172\n# HELP pesu_auth_request_latency_seconds Seconds from receiving a request to starting its response.\n# TYPE pesu_auth_request_latency_seconds summary\npesu_auth_request_latency_seconds_sum 1651.761\npesu_auth_request_latency_seconds_count 1283\n# HELP pesu_auth_route_latency_seconds Seconds from receiving a request to starting its response, by route.\n# TYPE pesu_auth_route_latency_seconds summary\npesu_auth_route_latency_seconds_sum{method=\"GET\",route=\"/\"} 0.08\npesu_auth_route_latency_seconds_count{method=\"GET\",route=\"/\"} 8\n# HELP pesu_auth_upstream_requests_total Requests made to PESU Academy, by operation and outcome.\n# TYPE pesu_auth_upstream_requests_total counter\npesu_auth_upstream_requests_total{operation=\"login\",outcome=\"error\"} 2\n# HELP pesu_auth_upstream_responses_total Responses from PESU Academy, by operation and status code.\n# TYPE pesu_auth_upstream_responses_total counter\npesu_auth_upstream_responses_total{operation=\"login\",status=\"200\"} 611\n# HELP pesu_auth_upstream_latency_seconds Seconds spent waiting on PESU Academy, by operation.\n# TYPE pesu_auth_upstream_latency_seconds summary\npesu_auth_upstream_latency_seconds_sum{operation=\"login\"} 1586.7\npesu_auth_upstream_latency_seconds_count{operation=\"login\"} 773\n# HELP pesu_auth_upstream_circuit_state Circuit breaker per call to PESU Academy: 0 closed, 1 half-open, 2 open.\n# TYPE pesu_auth_upstream_circuit_state gauge\npesu_auth_upstream_circuit_state{operation=\"login\"} 0\npesu_auth_upstream_circuit_state{operation=\"profile_fetch\"} 0\n# HELP pesu_auth_http_clients_total Upstream HTTP client lifecycle. created minus closed is how many are still open.\n# TYPE pesu_auth_http_clients_total counter\npesu_auth_http_clients_total{event=\"closed\"} 773\n# HELP pesu_auth_lifespan_events_total Application lifespan events, by kind.\n# TYPE pesu_auth_lifespan_events_total counter\npesu_auth_lifespan_events_total{event=\"startup\"} 1\n# HELP pesu_auth_requests_in_flight Requests received but not yet answered.\n# TYPE pesu_auth_requests_in_flight gauge\npesu_auth_requests_in_flight 1\n# HELP pesu_auth_process_start_time_seconds Start time of the process since the Unix epoch, in seconds.\n# TYPE pesu_auth_process_start_time_seconds gauge\npesu_auth_process_start_time_seconds 1757660400.12\n",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The collected metrics, in the format named by `fmt`.",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation ID for this request, included in application logs. The server prefers a valid `Rndr-Id` supplied by Render, then a valid caller `X-Request-ID`. If neither is valid, it generates a UUIDv4 hex ID.",
+                "schema": {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9._-]+$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "VALIDATION_ERROR",
+                  "message": "Could not validate request data - query.fmt: Input should be 'prometheus' or 'json'",
+                  "status": false,
+                  "timestamp": "2024-07-28T22:30:10.103368+05:30"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseModel"
+                }
+              }
+            },
+            "description": "Unrecognised value for `fmt`.",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation ID for this request, included in application logs. The server prefers a valid `Rndr-Id` supplied by Render, then a valid caller `X-Request-ID`. If neither is valid, it generates a UUIDv4 hex ID.",
+                "schema": {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9._-]+$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "METRICS_TOKEN_INVALID",
+                  "message": "Invalid or missing metrics token.",
+                  "status": false,
+                  "timestamp": "2024-07-28T22:30:10.103368+05:30"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseModel"
+                }
+              }
+            },
+            "description": "The server has `METRICS_TOKEN` set and the request did not present it. The response carries `WWW-Authenticate: Bearer`. While `METRICS_TOKEN` is unset this cannot occur and the endpoint needs no credentials.",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation ID for this request, included in application logs. The server prefers a valid `Rndr-Id` supplied by Render, then a valid caller `X-Request-ID`. If neither is valid, it generates a UUIDv4 hex ID.",
+                "schema": {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9._-]+$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "INTERNAL_ERROR",
+                  "message": "Internal Server Error. Please try again later.",
+                  "status": false,
+                  "timestamp": "2024-07-28T22:30:10.103368+05:30"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseModel"
+                }
+              }
+            },
+            "description": "Internal Server Error.",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation ID for this request, included in application logs. The server prefers a valid `Rndr-Id` supplied by Render, then a valid caller `X-Request-ID`. If neither is valid, it generates a UUIDv4 hex ID.",
+                "schema": {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9._-]+$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "MetricsToken": []
+          }
+        ],
+        "summary": "Metrics",
+        "tags": [
+          "Monitoring"
+        ]
+      }
+    },
+    "/readme": {
+      "get": {
+        "description": "Redirect to the PESUAuth GitHub repository.",
+        "operationId": "readme_readme_get",
+        "parameters": [
+          {
+            "description": "Optional correlation ID (1–128 ASCII letters, digits, `.`, `_`, or `-`). The server prefers a valid `Rndr-Id` supplied by Render, then a valid caller ID. If neither is valid, it generates a UUIDv4 hex ID. The server ignores invalid IDs and processes the request.",
+            "in": "header",
+            "name": "X-Request-ID",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "308": {
+            "description": "Redirect to the PESUAuth GitHub repository. The response has no body.",
+            "headers": {
+              "Location": {
+                "description": "The repository's URL.",
+                "schema": {
+                  "example": "https://github.com/pesu-dev/auth",
+                  "type": "string"
+                }
+              },
+              "X-Request-ID": {
+                "description": "Correlation ID for this request, included in application logs. The server prefers a valid `Rndr-Id` supplied by Render, then a valid caller `X-Request-ID`. If neither is valid, it generates a UUIDv4 hex ID.",
+                "schema": {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9._-]+$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "example": {
+                  "code": "INTERNAL_ERROR",
+                  "message": "Internal Server Error. Please try again later.",
+                  "status": false,
+                  "timestamp": "2024-07-28T22:30:10.103368+05:30"
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseModel"
+                }
+              }
+            },
+            "description": "Internal Server Error.",
+            "headers": {
+              "X-Request-ID": {
+                "description": "Correlation ID for this request, included in application logs. The server prefers a valid `Rndr-Id` supplied by Render, then a valid caller `X-Request-ID`. If neither is valid, it generates a UUIDv4 hex ID.",
+                "schema": {
+                  "maxLength": 128,
+                  "minLength": 1,
+                  "pattern": "^[A-Za-z0-9._-]+$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Readme",
+        "tags": [
+          "Documentation"
+        ]
+      }
+    }
+  },
+  "tags": [
+    {
+      "description": "Operations related to logging in with PESU credentials.",
+      "name": "Authentication"
+    },
+    {
+      "description": "Redirect to the project's README on GitHub.",
+      "name": "Documentation"
+    },
+    {
+      "description": "Health checks and other monitoring endpoints.",
+      "name": "Monitoring"
+    }
+  ]
+}

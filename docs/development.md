@@ -186,6 +186,7 @@ The following checks are enforced:
 - ✅ `name-tests-test` to enforce test naming conventions
 - ✅ `debug-statements` to prevent committed debugger calls, such as `pdb` or `breakpoint()`
 - ✅ `sync-agents` to check that `.github/agents/` matches the roles in the agent submodule
+- ✅ `export-openapi` to check that `openapi.json` matches the API (see [below](#updating-openapijson))
 - ✅ A local `pytest` hook that runs the full test suite
 
 CI runs the same hooks in the `Pre-commit hooks` job, except `pytest`, because the tests run in the
@@ -257,6 +258,23 @@ responses match what is documented.
 
 The API Explorer and Swagger UI are built from `/openapi.json`, so a documented route appears in both with no other
 changes. Add the route to the endpoint table and its own section in the README too.
+
+### Updating openapi.json
+
+`openapi.json` at the root of the repository is a copy of the schema, so that a pull request that changes the API shows
+the change in its diff. It is generated: do not edit it by hand. When you change a route, a model or an example, or
+upgrade FastAPI or pydantic, the `export-openapi` pre-commit hook fails if the file is out of date. Run this, check that
+the diff shows only what you meant to change, and commit the file:
+
+```bash
+uv run python scripts/export_openapi.py
+```
+
+If the file conflicts with `dev`, do not merge the JSON by hand: resolve the other files, run the command, which replaces
+the whole file, then stage it and finish the rebase or merge.
+
+The file has `0.0.0` in place of the version, because every pull request raises the version and would otherwise change the
+file. The running API reports its real version in `/openapi.json`.
 
 ## Adding an error type
 
