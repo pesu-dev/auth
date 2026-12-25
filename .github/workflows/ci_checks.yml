@@ -255,7 +255,7 @@ jobs:
         env:
           SKIP: pytest
           RUFF_OUTPUT_FORMAT: github
-        run: uv run pre-commit run --all-files --show-diff-on-failure
+        run: uv run pre-commit run --all-files --hook-stage manual --show-diff-on-failure
 
   test_runner:
     name: Test suite & coverage

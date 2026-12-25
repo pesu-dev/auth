@@ -179,18 +179,21 @@ The following checks are enforced:
   `.github/scripts/`, and in `tests/` checking the code without asking for annotations, which tests leave out. It
   also runs from `uv.lock`, and is configured in `pyproject.toml`'s `[tool.mypy]`; run it alone with
   `uv run --all-groups mypy`
-- ✅ `uv-lock` to check that `uv.lock` matches `pyproject.toml`
+- ✅ `uv-lock` to check that `uv.lock` matches `pyproject.toml` (only in CI)
 - ✅ `mdformat` to format Markdown files (with GFM support)
 - ✅ `end-of-file-fixer`, `trailing-whitespace`, `check-yaml`, `check-toml`, `check-added-large-files` for formatting
 - ✅ `check-symlinks` to catch broken links such as `AGENTS.md`; it also fails until the submodule is checked out
 - ✅ `name-tests-test` to enforce test naming conventions
 - ✅ `debug-statements` to prevent committed debugger calls, such as `pdb` or `breakpoint()`
 - ✅ `sync-agents` to check that `.github/agents/` matches the roles in the agent submodule
-- ✅ `export-openapi` to check that `openapi.json` matches the API (see [below](#updating-openapijson))
+- ✅ `export-openapi` to check that `openapi.json` matches the API (only in CI, see
+  [below](#updating-openapijson))
 - ✅ A local `pytest` hook that runs the full test suite
 
 CI runs the same hooks in the `Pre-commit hooks` job, except `pytest`, because the tests run in the
-`Test suite & coverage` job. A PR that passes `uv run pre-commit run --all-files` locally also passes that job.
+`Test suite & coverage` job. The two marked *only in CI* do not hold up your commit, because CI
+[updates those files for you](#if-you-forget-a-generated-file) if you forget. Add `--hook-stage manual` to run them too:
+a PR that passes `uv run pre-commit run --all-files --hook-stage manual` locally also passes that job.
 
 > [!WARNING]
 > You will not be able to commit code that fails these checks.
@@ -284,8 +287,8 @@ changes. Add the route to the endpoint table and its own section in the README t
 
 `openapi.json` at the root of the repository is a copy of the schema, so that a pull request that changes the API shows
 the change in its diff. It is generated: do not edit it by hand. When you change a route, a model or an example, or
-upgrade FastAPI or pydantic, the `export-openapi` pre-commit hook fails if the file is out of date. Run this, check that
-the diff shows only what you meant to change, and commit the file:
+upgrade FastAPI or pydantic, run this, check that the diff shows only what you meant to change, and commit the file. If
+you forget, [a bot does it](#if-you-forget-a-generated-file) on your pull request.
 
 ```bash
 uv run python scripts/export_openapi.py
