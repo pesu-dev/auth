@@ -403,9 +403,11 @@ def test_each_documented_field_request_has_a_matching_response(schema):
         assert fields in answered, f"no response example returns exactly {sorted(fields)}"
 
 
-def _raise(error):
+def _raise(error, retry_after=30):
     """An instance of an error class, with a wait for the ones that carry Retry-After."""
-    return error(retry_after=30) if error in RETRY_AFTER_ERRORS else error()
+    if error is RateLimitError:
+        return error(limit="ip", retry_after=retry_after)
+    return error(retry_after=retry_after) if error in RETRY_AFTER_ERRORS else error()
 
 
 @pytest.mark.parametrize(
@@ -442,7 +444,7 @@ def test_the_documented_upstream_errors_match_a_real_response(mock_authenticate,
 @pytest.mark.parametrize("error", RETRY_AFTER_ERRORS)
 @patch("app.app.pesu_academy.authenticate")
 def test_a_documented_retry_after_matches_a_real_response(mock_authenticate, client, schema, error):
-    mock_authenticate.side_effect = error(retry_after=12.3)
+    mock_authenticate.side_effect = _raise(error, retry_after=12.3)
     response = client.post("/authenticate", json={"username": "u", "password": "p"})
 
     documented = schema["paths"]["/authenticate"]["post"]["responses"][str(response.status_code)]["headers"]

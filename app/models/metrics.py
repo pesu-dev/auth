@@ -7,6 +7,7 @@ from app.metrics.collector import (
     AUTHENTICATION_LATENCY,
     AUTHENTICATION_REQUESTS,
     AUTHENTICATION_RESULTS,
+    BUILD_INFO,
     ERRORS_BY_TYPE,
     FAILURES_BY_FAULT,
     HTTP_CLIENTS,
@@ -14,6 +15,7 @@ from app.metrics.collector import (
     PROCESS_START_TIME,
     PROFILE_FIELD_FILTERING,
     PROFILE_PARSE_ERRORS,
+    RATE_LIMITED,
     REQUEST_LATENCY,
     REQUESTS_FAILED,
     REQUESTS_IN_FLIGHT,
@@ -22,7 +24,9 @@ from app.metrics.collector import (
     RESPONSES_BY_STATUS,
     ROUTE_LATENCY,
     ROUTE_REQUESTS,
+    UPSTREAM_CIRCUIT_OPENED,
     UPSTREAM_CIRCUIT_STATE,
+    UPSTREAM_ERRORS,
     UPSTREAM_LATENCY,
     UPSTREAM_REQUESTS,
     UPSTREAM_RESPONSES,
@@ -60,11 +64,15 @@ def _upstream(snapshot: MetricsSnapshot) -> dict[str, UpstreamOperationModel]:
     statuses: dict[str, dict[str, int]] = {}
     for labels, value in snapshot.samples(UPSTREAM_RESPONSES.name):
         statuses.setdefault(labels["operation"], {})[labels["status"]] = int(value)
+    reasons: dict[str, dict[str, int]] = {}
+    for labels, value in snapshot.samples(UPSTREAM_ERRORS.name):
+        reasons.setdefault(labels["operation"], {})[labels["reason"]] = int(value)
     return {
         operation: UpstreamOperationModel(
             success=counts.get("success", 0),
             error=counts.get("error", 0),
             cancelled=counts.get("cancelled", 0),
+            errors_by_reason=reasons.get(operation, {}),
             latency=LatencyModel.from_snapshot(snapshot, UPSTREAM_LATENCY.name, operation=operation),
             responses_by_status=statuses.get(operation, {}),
         )
@@ -132,7 +140,7 @@ class LatencyModel(BaseModel):
             "How many requests took at most each number of seconds, keyed by that number. Cumulative, so each count "
             'includes the ones before it, and "+Inf" is every request.'
         ),
-        json_schema_extra={"example": {"0.4": 131, "0.5": 393, "0.6": 607, "+Inf": 773}},
+        json_schema_extra={"example": {"0.4": 129, "0.5": 390, "0.6": 603, "+Inf": 770}},
     )
 
     @classmethod
@@ -259,6 +267,16 @@ class UpstreamOperationModel(BaseModel):
         json_schema_extra={"example": 1},
     )
 
+    errors_by_reason: dict[str, int] = Field(
+        ...,
+        title="Failed Calls by Reason",
+        description=(
+            "Failed calls keyed by why there was no answer: connect_timeout, response_timeout, connection_failed "
+            "(refused, or DNS or TLS failed), connection_lost (dropped before the answer) or other."
+        ),
+        json_schema_extra={"example": {"response_timeout": 3, "connection_failed": 1}},
+    )
+
     latency: LatencyModel = Field(
         ...,
         title="Upstream Latency",
@@ -277,6 +295,13 @@ class MetricsModel(BaseModel):
     """Model representing a point-in-time view of the API's collected metrics."""
 
     model_config = ConfigDict(strict=True, alias_generator=to_camel, populate_by_name=True)
+
+    build: dict[str, str] = Field(
+        ...,
+        title="Build",
+        description="The version and environment these numbers come from. Empty until the app has started.",
+        json_schema_extra={"example": {"environment": "production", "version": "5.0.0"}},
+    )
 
     start_time_seconds: float = Field(
         ...,
@@ -352,6 +377,16 @@ class MetricsModel(BaseModel):
         json_schema_extra={"example": {"client": 172, "server": 10}},
     )
 
+    rate_limited: dict[str, int] = Field(
+        ...,
+        title="Rate Limited",
+        description=(
+            "Requests a rate limit turned away, keyed by which: ip (requests from one address), failed_logins (for one "
+            "username) or logins_in_progress (too many at once for one username)."
+        ),
+        json_schema_extra={"example": {"ip": 2, "failed_logins": 1}},
+    )
+
     validation_errors_by_field: dict[str, int] = Field(
         ...,
         title="Validation Errors by Field",
@@ -422,6 +457,16 @@ class MetricsModel(BaseModel):
         json_schema_extra={"example": {"login": 0, "profile_fetch": 0}},
     )
 
+    upstream_circuit_opened: dict[str, int] = Field(
+        ...,
+        title="Upstream Circuit Openings",
+        description=(
+            "How many times each circuit breaker has opened, keyed by operation. Above 0 means PESU Academy was "
+            "failing at some point since the process started, even if upstreamCircuitState is 0 again."
+        ),
+        json_schema_extra={"example": {"login": 1, "profile_fetch": 0}},
+    )
+
     http_clients: dict[str, int] = Field(
         ...,
         title="HTTP Clients",
@@ -452,6 +497,7 @@ class MetricsModel(BaseModel):
         with_profile = int(snapshot.value(AUTHENTICATION_REQUESTS.name, profile="true"))
         without_profile = int(snapshot.value(AUTHENTICATION_REQUESTS.name, profile="false"))
         return cls(
+            build=next((labels for labels, _ in snapshot.samples(BUILD_INFO.name)), {}),
             start_time_seconds=float(snapshot.value(PROCESS_START_TIME.name)),
             uptime_seconds=float(snapshot.uptime_seconds),
             requests=RequestCountsModel(
@@ -478,6 +524,7 @@ class MetricsModel(BaseModel):
             errors_by_type={labels["type"]: int(value) for labels, value in snapshot.samples(ERRORS_BY_TYPE.name)},
             requests_in_flight=int(snapshot.value(REQUESTS_IN_FLIGHT.name)),
             failures_by_fault=_counts(snapshot, FAILURES_BY_FAULT.name, "fault"),
+            rate_limited=_counts(snapshot, RATE_LIMITED.name, "limit"),
             validation_errors_by_field=_counts(snapshot, VALIDATION_ERRORS.name, "field"),
             authentication_results=_counts(snapshot, AUTHENTICATION_RESULTS.name, "result"),
             authentication_latency={
@@ -488,6 +535,7 @@ class MetricsModel(BaseModel):
             profile_parse_errors=_counts(snapshot, PROFILE_PARSE_ERRORS.name, "reason"),
             upstream=_upstream(snapshot),
             upstream_circuit_state=_counts(snapshot, UPSTREAM_CIRCUIT_STATE.name, "operation"),
+            upstream_circuit_opened=_counts(snapshot, UPSTREAM_CIRCUIT_OPENED.name, "operation"),
             http_clients=_counts(snapshot, HTTP_CLIENTS.name, "event"),
             lifespan_events=_counts(snapshot, LIFESPAN_EVENTS.name, "event"),
         )

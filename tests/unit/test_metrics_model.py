@@ -192,6 +192,27 @@ def test_single_label_families_collapse_to_mappings(collector):
     assert model.http_clients == {"created": 1}
 
 
+def test_upstream_errors_are_grouped_by_reason(collector):
+    from app.metrics.collector import UPSTREAM_ERRORS, UPSTREAM_REQUESTS
+
+    collector.increment(UPSTREAM_REQUESTS, 3, operation="login", outcome="error")
+    collector.increment(UPSTREAM_ERRORS, 2, operation="login", reason="response_timeout")
+    collector.increment(UPSTREAM_ERRORS, operation="login", reason="connection_failed")
+    collector.increment(UPSTREAM_REQUESTS, operation="profile_fetch", outcome="success")
+
+    upstream = MetricsModel.from_snapshot(collector.snapshot()).upstream
+    assert upstream["login"].errors_by_reason == {"connection_failed": 1, "response_timeout": 2}
+    assert upstream["profile_fetch"].errors_by_reason == {}
+
+
+def test_the_build_is_empty_until_the_app_has_started(collector):
+    from app.metrics.collector import BUILD_INFO
+
+    assert MetricsModel.from_snapshot(collector.snapshot()).build == {}
+    collector.set(BUILD_INFO, 1, version="1.2.3", environment="staging")
+    assert MetricsModel.from_snapshot(collector.snapshot()).build == {"version": "1.2.3", "environment": "staging"}
+
+
 def test_in_flight_is_reported(collector):
     from app.metrics.collector import REQUESTS_IN_FLIGHT
 

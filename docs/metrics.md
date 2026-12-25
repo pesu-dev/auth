@@ -18,7 +18,7 @@ Collection happens at three layers, and which layer records what is deliberate:
 | Layer                  | What it records                                                   | Why there                                                                                                                                                                                        |
 | ---------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | **HTTP middleware**    | request counts, status codes, matched route, latency, in-flight   | It is the only place that sees every request, including ones that never reach a route                                                                                                            |
-| **Exception handlers** | the error's exception class                                       | The middleware sees a status code; only the handler knows which class produced it. `UpstreamError` and `ProfileFetchError` are both `502`, and the class is the only thing that tells them apart |
+| **Exception handlers** | the error's exception class, and which rate limit it was          | The middleware sees a status code; only the handler knows which class produced it. `UpstreamError` and `ProfileFetchError` are both `502`, and the class is the only thing that tells them apart |
 | **`app/pesu.py`**      | upstream calls, client lifecycle, profile parsing, circuit states | These are not HTTP requests to this API at all, so nothing above could see them                                                                                                                  |
 
 The middleware and the handlers write to **different metric families**, so a single failed request contributes exactly
@@ -35,6 +35,9 @@ A login failure's *reason* comes from `errorsByType`, which names the exception 
 `authenticationResults` carries only the outcome, so the reason is recorded in exactly one place, and
 `sum(authenticationResults) == authentication.total` modulo attempts still in flight. `authenticationLatency` times the
 successful ones, so its two counts add up to `authenticationResults.success`.
+
+Two breakdowns add up to a count elsewhere: `sum(rateLimited)` is `errorsByType.RateLimitError`, and for each upstream
+operation `sum(errorsByReason)` is `error`.
 
 `sum(errorsByType)` equals `requests.failed`, once no request is in flight: every failed response is rendered by an
 exception handler of ours, so each is counted under its exception class. That includes a `404` for an unknown path
@@ -79,6 +82,7 @@ therefore shows a steady stream of `/health` requests even with no outside traff
 | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `failures_total{fault}`          | Failed requests by whose fault it was: `client` for 4xx, `server` for 5xx. Alert on `server` without enumerating status codes                                                                                                                                                                                                                                                                               |
 | `errors_total{type}`             | Errors rendered by an exception handler, by exception class: `AuthenticationError`, `UpstreamError`, `ProfileFetchError`, `ProfileParseError`, `RateLimitError`, `UpstreamUnavailableError`, `ProfileUnavailableError`, `ServerBusyError`, `MetricsAuthorizationError`, `RequestBodyParseError`, `RequestValidationError`, `RouteNotFoundError`, `MethodNotAllowedError`, or whatever reached the catch-all |
+| `rate_limited_total{limit}`      | Requests a rate limit turned away, by which one: `ip` (too many requests from one client IP address, which a campus network or another app's server can share), `failed_logins` (too many wrong passwords for one username) or `logins_in_progress` (too many logins for one username at once). The caller gets the same `429` for all three                                                                |
 | `validation_errors_total{field}` | Request validation failures by the field that failed. Unrecognised keys collapse into `other`, since the request body is caller-controlled                                                                                                                                                                                                                                                                  |
 
 **Authentication**
@@ -101,8 +105,10 @@ both calls to PESU Academy: `login`, and `profile_fetch` (made only when a profi
 | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `upstream_requests_total{operation,outcome}` | Calls by outcome: `success`, `error` (raised, including timeouts), `cancelled` (we walked away: a disconnect or a shutdown, deliberately *not* counted as an error)                                                                                                                                                                            |
 | `upstream_responses_total{operation,status}` | The status code PESU Academy returned                                                                                                                                                                                                                                                                                                          |
+| `upstream_errors_total{operation,reason}`    | Why the calls with outcome `error` got no answer: `connect_timeout`, `response_timeout` (connected, but no answer in time), `connection_failed` (refused, or DNS or TLS failed), `connection_lost` (dropped before the answer) or `other`                                                                                                      |
 | `upstream_latency_seconds{operation}`        | Seconds spent waiting on each operation                                                                                                                                                                                                                                                                                                        |
 | `upstream_circuit_state{operation}`          | The circuit breaker in front of each call, with a count of its own: `0` closed, `1` half-open (one trial request let through), `2` open (no calls made). A gauge, `0` for both operations from the start. It changes only when a request arrives, so after the 30-second cool-down it still reads `2` until the next request becomes the trial |
+| `upstream_circuit_opened_total{operation}`   | How many times that breaker has opened, a failed trial included. Above `0`, PESU Academy was failing at some point since the process started, even if the state is `0` again                                                                                                                                                                   |
 
 A wrong password counts as a **successful** `login` call: PESU answered, with a `401`. The call worked; the
 credentials did not. Likewise a profile response we cannot parse is a successful `profile_fetch`; the fetch worked and
@@ -116,16 +122,17 @@ for `profile_fetch`.
 A request turned away by a rate limit (`429`), an open circuit or a full bulkhead (`503`) makes no call to PESU Academy,
 so it is in none of these. It is counted in `errors_total` under `RateLimitError`, `UpstreamUnavailableError` (the
 `login` circuit), `ProfileUnavailableError` (the `profile_fetch` circuit, which turns away only logins that ask for the
-profile) or `ServerBusyError`, and in `authentication_results_total` as a `failure`. There is no separate rejection
-counter: `errors_total` is it, and the client's IP address and the username are never used as labels.
+profile) or `ServerBusyError`, and in `authentication_results_total` as a `failure`. `rate_limited_total` says which of the
+rate limits it was. The client's IP address and the username are never used as labels.
 
 **Internals**
 
-| Metric                         | Meaning                                                                                                                                                                                                     |
-| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `http_clients_total{event}`    | `created`, `closed`, `close_failed`. **`created` minus `closed` is how many are still open**, which should be `0` at rest; each login closes its own client. A number that climbs is a connection-pool leak |
-| `lifespan_events_total{event}` | `startup` and `shutdown` seen by this process                                                                                                                                                               |
-| `process_start_time_seconds`   | Start time since the Unix epoch. A gauge, so restarts are visible                                                                                                                                           |
+| Metric                            | Meaning                                                                                                                                                                                                     |
+| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `http_clients_total{event}`       | `created`, `closed`, `close_failed`. **`created` minus `closed` is how many are still open**, which should be `0` at rest; each login closes its own client. A number that climbs is a connection-pool leak |
+| `lifespan_events_total{event}`    | `startup` and `shutdown` seen by this process                                                                                                                                                               |
+| `process_start_time_seconds`      | Start time since the Unix epoch. A gauge, so restarts are visible                                                                                                                                           |
+| `build_info{version,environment}` | Always `1`. Its labels are the running version and environment, so that a saved read says which release its counters are from                                                                               |
 
 ## Reading percentiles
 
@@ -197,7 +204,8 @@ pesu_auth_requests_failed_total 181
 pesu_auth_responses_total{status="200"} 1094
 pesu_auth_responses_total{status="308"} 8
 pesu_auth_responses_total{status="400"} 12
-pesu_auth_responses_total{status="401"} 160
+pesu_auth_responses_total{status="401"} 157
+pesu_auth_responses_total{status="429"} 3
 pesu_auth_responses_total{status="500"} 4
 pesu_auth_responses_total{status="502"} 5
 # HELP pesu_auth_route_requests_total HTTP requests, by matched route and method.
@@ -209,8 +217,9 @@ pesu_auth_route_requests_total{method="GET",route="/readme"} 8
 pesu_auth_route_requests_total{method="POST",route="/authenticate"} 786
 # HELP pesu_auth_errors_total Errors rendered by an exception handler, by exception class.
 # TYPE pesu_auth_errors_total counter
-pesu_auth_errors_total{type="AuthenticationError"} 160
+pesu_auth_errors_total{type="AuthenticationError"} 157
 pesu_auth_errors_total{type="ProfileFetchError"} 3
+pesu_auth_errors_total{type="RateLimitError"} 3
 pesu_auth_errors_total{type="RequestValidationError"} 12
 pesu_auth_errors_total{type="RuntimeError"} 4
 pesu_auth_errors_total{type="UpstreamError"} 2
@@ -251,6 +260,10 @@ pesu_auth_profile_field_filtering_total{enabled="true"} 40
 # HELP pesu_auth_profile_parse_errors_total Profile problems, keyed by what was missing, unreadable or unmapped.
 # TYPE pesu_auth_profile_parse_errors_total counter
 pesu_auth_profile_parse_errors_total{reason="unknown_campus_code"} 3
+# HELP pesu_auth_rate_limited_total Requests a rate limit turned away, by which limit.
+# TYPE pesu_auth_rate_limited_total counter
+pesu_auth_rate_limited_total{limit="failed_logins"} 1
+pesu_auth_rate_limited_total{limit="ip"} 2
 # HELP pesu_auth_validation_errors_total Request validation failures, by the field that failed.
 # TYPE pesu_auth_validation_errors_total counter
 pesu_auth_validation_errors_total{field="password"} 4
@@ -261,13 +274,13 @@ pesu_auth_failures_total{fault="client"} 172
 pesu_auth_failures_total{fault="server"} 9
 # HELP pesu_auth_request_latency_seconds Seconds from receiving a request to starting its response.
 # TYPE pesu_auth_request_latency_seconds histogram
-pesu_auth_request_latency_seconds_bucket{le="0.005"} 505
-pesu_auth_request_latency_seconds_bucket{le="0.025"} 510
-pesu_auth_request_latency_seconds_bucket{le="0.1"} 510
-pesu_auth_request_latency_seconds_bucket{le="0.2"} 510
-pesu_auth_request_latency_seconds_bucket{le="0.3"} 520
-pesu_auth_request_latency_seconds_bucket{le="0.4"} 629
-pesu_auth_request_latency_seconds_bucket{le="0.5"} 849
+pesu_auth_request_latency_seconds_bucket{le="0.005"} 508
+pesu_auth_request_latency_seconds_bucket{le="0.025"} 513
+pesu_auth_request_latency_seconds_bucket{le="0.1"} 513
+pesu_auth_request_latency_seconds_bucket{le="0.2"} 513
+pesu_auth_request_latency_seconds_bucket{le="0.3"} 523
+pesu_auth_request_latency_seconds_bucket{le="0.4"} 631
+pesu_auth_request_latency_seconds_bucket{le="0.5"} 850
 pesu_auth_request_latency_seconds_bucket{le="0.6"} 1041
 pesu_auth_request_latency_seconds_bucket{le="0.8"} 1181
 pesu_auth_request_latency_seconds_bucket{le="1"} 1246
@@ -277,7 +290,7 @@ pesu_auth_request_latency_seconds_bucket{le="5"} 1280
 pesu_auth_request_latency_seconds_bucket{le="10"} 1280
 pesu_auth_request_latency_seconds_bucket{le="20"} 1283
 pesu_auth_request_latency_seconds_bucket{le="+Inf"} 1283
-pesu_auth_request_latency_seconds_sum 482.761
+pesu_auth_request_latency_seconds_sum 481.461
 pesu_auth_request_latency_seconds_count 1283
 # HELP pesu_auth_route_latency_seconds Seconds from receiving a request to starting its response, by route.
 # TYPE pesu_auth_route_latency_seconds histogram
@@ -289,13 +302,13 @@ pesu_auth_route_latency_seconds_sum{method="GET",route="/metrics"} 0.36
 pesu_auth_route_latency_seconds_count{method="GET",route="/metrics"} 180
 pesu_auth_route_latency_seconds_sum{method="GET",route="/readme"} 0.008
 pesu_auth_route_latency_seconds_count{method="GET",route="/readme"} 8
-pesu_auth_route_latency_seconds_bucket{le="0.005",method="POST",route="/authenticate"} 12
-pesu_auth_route_latency_seconds_bucket{le="0.025",method="POST",route="/authenticate"} 12
-pesu_auth_route_latency_seconds_bucket{le="0.1",method="POST",route="/authenticate"} 12
-pesu_auth_route_latency_seconds_bucket{le="0.2",method="POST",route="/authenticate"} 12
-pesu_auth_route_latency_seconds_bucket{le="0.3",method="POST",route="/authenticate"} 22
-pesu_auth_route_latency_seconds_bucket{le="0.4",method="POST",route="/authenticate"} 131
-pesu_auth_route_latency_seconds_bucket{le="0.5",method="POST",route="/authenticate"} 351
+pesu_auth_route_latency_seconds_bucket{le="0.005",method="POST",route="/authenticate"} 15
+pesu_auth_route_latency_seconds_bucket{le="0.025",method="POST",route="/authenticate"} 15
+pesu_auth_route_latency_seconds_bucket{le="0.1",method="POST",route="/authenticate"} 15
+pesu_auth_route_latency_seconds_bucket{le="0.2",method="POST",route="/authenticate"} 15
+pesu_auth_route_latency_seconds_bucket{le="0.3",method="POST",route="/authenticate"} 25
+pesu_auth_route_latency_seconds_bucket{le="0.4",method="POST",route="/authenticate"} 133
+pesu_auth_route_latency_seconds_bucket{le="0.5",method="POST",route="/authenticate"} 352
 pesu_auth_route_latency_seconds_bucket{le="0.6",method="POST",route="/authenticate"} 543
 pesu_auth_route_latency_seconds_bucket{le="0.8",method="POST",route="/authenticate"} 683
 pesu_auth_route_latency_seconds_bucket{le="1",method="POST",route="/authenticate"} 748
@@ -305,20 +318,24 @@ pesu_auth_route_latency_seconds_bucket{le="5",method="POST",route="/authenticate
 pesu_auth_route_latency_seconds_bucket{le="10",method="POST",route="/authenticate"} 782
 pesu_auth_route_latency_seconds_bucket{le="20",method="POST",route="/authenticate"} 785
 pesu_auth_route_latency_seconds_bucket{le="+Inf",method="POST",route="/authenticate"} 785
-pesu_auth_route_latency_seconds_sum{method="POST",route="/authenticate"} 481.9
+pesu_auth_route_latency_seconds_sum{method="POST",route="/authenticate"} 480.6
 pesu_auth_route_latency_seconds_count{method="POST",route="/authenticate"} 785
 # HELP pesu_auth_upstream_requests_total Requests made to PESU Academy, by operation and outcome.
 # TYPE pesu_auth_upstream_requests_total counter
 pesu_auth_upstream_requests_total{operation="login",outcome="error"} 2
-pesu_auth_upstream_requests_total{operation="login",outcome="success"} 771
+pesu_auth_upstream_requests_total{operation="login",outcome="success"} 768
 pesu_auth_upstream_requests_total{operation="profile_fetch",outcome="error"} 1
 pesu_auth_upstream_requests_total{operation="profile_fetch",outcome="success"} 132
 # HELP pesu_auth_upstream_responses_total Responses from PESU Academy, by operation and status code.
 # TYPE pesu_auth_upstream_responses_total counter
 pesu_auth_upstream_responses_total{operation="login",status="200"} 611
-pesu_auth_upstream_responses_total{operation="login",status="401"} 160
+pesu_auth_upstream_responses_total{operation="login",status="401"} 157
 pesu_auth_upstream_responses_total{operation="profile_fetch",status="200"} 130
 pesu_auth_upstream_responses_total{operation="profile_fetch",status="502"} 2
+# HELP pesu_auth_upstream_errors_total Requests to PESU Academy that got no answer, by operation and why.
+# TYPE pesu_auth_upstream_errors_total counter
+pesu_auth_upstream_errors_total{operation="login",reason="response_timeout"} 2
+pesu_auth_upstream_errors_total{operation="profile_fetch",reason="response_timeout"} 1
 # HELP pesu_auth_upstream_latency_seconds Seconds spent waiting on PESU Academy, by operation.
 # TYPE pesu_auth_upstream_latency_seconds histogram
 pesu_auth_upstream_latency_seconds_bucket{le="0.005",operation="login"} 0
@@ -326,35 +343,42 @@ pesu_auth_upstream_latency_seconds_bucket{le="0.025",operation="login"} 0
 pesu_auth_upstream_latency_seconds_bucket{le="0.1",operation="login"} 0
 pesu_auth_upstream_latency_seconds_bucket{le="0.2",operation="login"} 0
 pesu_auth_upstream_latency_seconds_bucket{le="0.3",operation="login"} 12
-pesu_auth_upstream_latency_seconds_bucket{le="0.4",operation="login"} 130
-pesu_auth_upstream_latency_seconds_bucket{le="0.5",operation="login"} 392
-pesu_auth_upstream_latency_seconds_bucket{le="0.6",operation="login"} 606
-pesu_auth_upstream_latency_seconds_bucket{le="0.8",operation="login"} 724
-pesu_auth_upstream_latency_seconds_bucket{le="1",operation="login"} 755
-pesu_auth_upstream_latency_seconds_bucket{le="1.5",operation="login"} 767
-pesu_auth_upstream_latency_seconds_bucket{le="2.5",operation="login"} 771
-pesu_auth_upstream_latency_seconds_bucket{le="5",operation="login"} 771
-pesu_auth_upstream_latency_seconds_bucket{le="10",operation="login"} 771
-pesu_auth_upstream_latency_seconds_bucket{le="20",operation="login"} 773
-pesu_auth_upstream_latency_seconds_bucket{le="+Inf",operation="login"} 773
-pesu_auth_upstream_latency_seconds_sum{operation="login"} 432.8
-pesu_auth_upstream_latency_seconds_count{operation="login"} 773
+pesu_auth_upstream_latency_seconds_bucket{le="0.4",operation="login"} 129
+pesu_auth_upstream_latency_seconds_bucket{le="0.5",operation="login"} 390
+pesu_auth_upstream_latency_seconds_bucket{le="0.6",operation="login"} 603
+pesu_auth_upstream_latency_seconds_bucket{le="0.8",operation="login"} 721
+pesu_auth_upstream_latency_seconds_bucket{le="1",operation="login"} 752
+pesu_auth_upstream_latency_seconds_bucket{le="1.5",operation="login"} 764
+pesu_auth_upstream_latency_seconds_bucket{le="2.5",operation="login"} 768
+pesu_auth_upstream_latency_seconds_bucket{le="5",operation="login"} 768
+pesu_auth_upstream_latency_seconds_bucket{le="10",operation="login"} 768
+pesu_auth_upstream_latency_seconds_bucket{le="20",operation="login"} 770
+pesu_auth_upstream_latency_seconds_bucket{le="+Inf",operation="login"} 770
+pesu_auth_upstream_latency_seconds_sum{operation="login"} 431.5
+pesu_auth_upstream_latency_seconds_count{operation="login"} 770
 pesu_auth_upstream_latency_seconds_sum{operation="profile_fetch"} 47.3
 pesu_auth_upstream_latency_seconds_count{operation="profile_fetch"} 133
 # HELP pesu_auth_upstream_circuit_state Circuit breaker per call to PESU Academy: 0 closed, 1 half-open, 2 open.
 # TYPE pesu_auth_upstream_circuit_state gauge
 pesu_auth_upstream_circuit_state{operation="login"} 0
 pesu_auth_upstream_circuit_state{operation="profile_fetch"} 0
+# HELP pesu_auth_upstream_circuit_opened_total Times each circuit breaker opened, failed trials included.
+# TYPE pesu_auth_upstream_circuit_opened_total counter
+pesu_auth_upstream_circuit_opened_total{operation="login"} 0
+pesu_auth_upstream_circuit_opened_total{operation="profile_fetch"} 0
 # HELP pesu_auth_http_clients_total Upstream HTTP client lifecycle. created minus closed is how many are still open.
 # TYPE pesu_auth_http_clients_total counter
-pesu_auth_http_clients_total{event="closed"} 773
-pesu_auth_http_clients_total{event="created"} 774
+pesu_auth_http_clients_total{event="closed"} 770
+pesu_auth_http_clients_total{event="created"} 771
 # HELP pesu_auth_lifespan_events_total Application lifespan events, by kind.
 # TYPE pesu_auth_lifespan_events_total counter
 pesu_auth_lifespan_events_total{event="startup"} 1
 # HELP pesu_auth_requests_in_flight Requests received but not yet answered.
 # TYPE pesu_auth_requests_in_flight gauge
 pesu_auth_requests_in_flight 1
+# HELP pesu_auth_build_info The running version and environment, as labels. Always 1.
+# TYPE pesu_auth_build_info gauge
+pesu_auth_build_info{environment="production",version="5.0.0"} 1
 # HELP pesu_auth_process_start_time_seconds Start time of the process since the Unix epoch, in seconds.
 # TYPE pesu_auth_process_start_time_seconds gauge
 pesu_auth_process_start_time_seconds 1757660400.12
@@ -375,6 +399,10 @@ the shape is stable. `buckets` is the histogram, keyed by upper bound.
 
 ```json
 {
+  "build": {
+    "environment": "production",
+    "version": "5.0.0"
+  },
   "startTimeSeconds": 1757660400.12,
   "uptimeSeconds": 86400.0,
   "requests": {
@@ -383,13 +411,13 @@ the shape is stable. `buckets` is the histogram, keyed by upper bound.
     "failed": 181
   },
   "latency": {
-    "sumSeconds": 482.761,
+    "sumSeconds": 481.461,
     "count": 1283,
-    "averageSeconds": 0.37627513639906474,
-    "p50Seconds": 0.4056818181818182,
+    "averageSeconds": 0.3752618862042089,
+    "p50Seconds": 0.40479452054794524,
     "p95Seconds": 0.9164615384615382,
     "p99Seconds": 1.4475925925925939,
-    "buckets": { "0.005": 505, "0.025": 510, "0.1": 510, "0.2": 510, "0.3": 520, "0.4": 629, "0.5": 849, "0.6": 1041, "0.8": 1181, "1": 1246, "1.5": 1273, "2.5": 1280, "5": 1280, "10": 1280, "20": 1283, "+Inf": 1283 }
+    "buckets": { "0.005": 508, "0.025": 513, "0.1": 513, "0.2": 513, "0.3": 523, "0.4": 631, "0.5": 850, "0.6": 1041, "0.8": 1181, "1": 1246, "1.5": 1273, "2.5": 1280, "5": 1280, "10": 1280, "20": 1283, "+Inf": 1283 }
   },
   "authentication": {
     "total": 774,
@@ -400,7 +428,8 @@ the shape is stable. `buckets` is the histogram, keyed by upper bound.
     "200": 1094,
     "308": 8,
     "400": 12,
-    "401": 160,
+    "401": 157,
+    "429": 3,
     "500": 4,
     "502": 5
   },
@@ -456,19 +485,20 @@ the shape is stable. `buckets` is the histogram, keyed by upper bound.
     "POST /authenticate": {
       "requests": 786,
       "latency": {
-        "sumSeconds": 481.9,
+        "sumSeconds": 480.6,
         "count": 785,
-        "averageSeconds": 0.6138853503184714,
-        "p50Seconds": 0.5216145833333333,
+        "averageSeconds": 0.6122292993630574,
+        "p50Seconds": 0.5212041884816754,
         "p95Seconds": 0.9930769230769231,
         "p99Seconds": 1.8071428571428538,
-        "buckets": { "0.005": 12, "0.025": 12, "0.1": 12, "0.2": 12, "0.3": 22, "0.4": 131, "0.5": 351, "0.6": 543, "0.8": 683, "1": 748, "1.5": 775, "2.5": 782, "5": 782, "10": 782, "20": 785, "+Inf": 785 }
+        "buckets": { "0.005": 15, "0.025": 15, "0.1": 15, "0.2": 15, "0.3": 25, "0.4": 133, "0.5": 352, "0.6": 543, "0.8": 683, "1": 748, "1.5": 775, "2.5": 782, "5": 782, "10": 782, "20": 785, "+Inf": 785 }
       }
     }
   },
   "errorsByType": {
-    "AuthenticationError": 160,
+    "AuthenticationError": 157,
     "ProfileFetchError": 3,
+    "RateLimitError": 3,
     "RequestValidationError": 12,
     "RuntimeError": 4,
     "UpstreamError": 2
@@ -477,6 +507,10 @@ the shape is stable. `buckets` is the histogram, keyed by upper bound.
   "failuresByFault": {
     "client": 172,
     "server": 9
+  },
+  "rateLimited": {
+    "failed_logins": 1,
+    "ip": 2
   },
   "validationErrorsByField": {
     "password": 4,
@@ -515,27 +549,33 @@ the shape is stable. `buckets` is the histogram, keyed by upper bound.
   },
   "upstream": {
     "login": {
-      "success": 771,
+      "success": 768,
       "error": 2,
       "cancelled": 0,
+      "errorsByReason": {
+        "response_timeout": 2
+      },
       "latency": {
-        "sumSeconds": 432.8,
-        "count": 773,
-        "averageSeconds": 0.5598965071151358,
-        "p50Seconds": 0.49790076335877864,
-        "p95Seconds": 0.8667741935483866,
-        "p99Seconds": 1.4279166666666658,
-        "buckets": { "0.005": 0, "0.025": 0, "0.1": 0, "0.2": 0, "0.3": 12, "0.4": 130, "0.5": 392, "0.6": 606, "0.8": 724, "1": 755, "1.5": 767, "2.5": 771, "5": 771, "10": 771, "20": 773, "+Inf": 773 }
+        "sumSeconds": 431.5,
+        "count": 770,
+        "averageSeconds": 0.5603896103896104,
+        "p50Seconds": 0.49808429118773945,
+        "p95Seconds": 0.867741935483871,
+        "p99Seconds": 1.4291666666666647,
+        "buckets": { "0.005": 0, "0.025": 0, "0.1": 0, "0.2": 0, "0.3": 12, "0.4": 129, "0.5": 390, "0.6": 603, "0.8": 721, "1": 752, "1.5": 764, "2.5": 768, "5": 768, "10": 768, "20": 770, "+Inf": 770 }
       },
       "responsesByStatus": {
         "200": 611,
-        "401": 160
+        "401": 157
       }
     },
     "profile_fetch": {
       "success": 132,
       "error": 1,
       "cancelled": 0,
+      "errorsByReason": {
+        "response_timeout": 1
+      },
       "latency": {
         "sumSeconds": 47.3,
         "count": 133,
@@ -555,9 +595,13 @@ the shape is stable. `buckets` is the histogram, keyed by upper bound.
     "login": 0,
     "profile_fetch": 0
   },
+  "upstreamCircuitOpened": {
+    "login": 0,
+    "profile_fetch": 0
+  },
   "httpClients": {
-    "closed": 773,
-    "created": 774
+    "closed": 770,
+    "created": 771
   },
   "lifespanEvents": {
     "startup": 1

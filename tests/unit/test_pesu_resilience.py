@@ -8,7 +8,12 @@ import pytest
 
 from app.exceptions.authentication import AuthenticationError, ProfileFetchError, UpstreamError
 from app.exceptions.limits import ProfileUnavailableError, ServerBusyError, UpstreamUnavailableError
-from app.metrics.collector import UPSTREAM_CIRCUIT_STATE, UPSTREAM_OPERATIONS, UPSTREAM_RESPONSES
+from app.metrics.collector import (
+    UPSTREAM_CIRCUIT_OPENED,
+    UPSTREAM_CIRCUIT_STATE,
+    UPSTREAM_OPERATIONS,
+    UPSTREAM_RESPONSES,
+)
 from app.pesu import DISPATCHER_URL, PESUAcademy, _upstream_call
 from app.resilience import Bulkhead, CircuitBreaker, CircuitState
 
@@ -62,6 +67,10 @@ def _open(error=UpstreamUnavailableError):
 
 def _circuit_states(collector):
     return {labels["operation"]: value for labels, value in collector.snapshot().samples(UPSTREAM_CIRCUIT_STATE.name)}
+
+
+def _circuit_openings(collector):
+    return {labels["operation"]: value for labels, value in collector.snapshot().samples(UPSTREAM_CIRCUIT_OPENED.name)}
 
 
 async def _calls_reached(upstream, calls):
@@ -390,6 +399,33 @@ async def test_each_gauge_follows_its_own_breaker(collector, upstream, make_resp
     upstream.side_effect = [make_response(json=login_payload), make_response(json=profile_payload)]
     await pesu.authenticate("user", "pass", profile=True)
     assert _circuit_states(collector) == {"login": 0, "profile_fetch": 0}
+
+
+@pytest.mark.asyncio
+async def test_every_opening_of_a_circuit_is_counted(collector, upstream, make_response, login_payload):
+    """The gauge forgets an outage once it is over, so the count is what a later look at /metrics finds."""
+    clock = [0.0]
+    pesu = PESUAcademy(collector)
+    on_change = partial(pesu._record_circuit_state, "login")
+    pesu._login_breaker = CircuitBreaker(1, 30.0, clock=lambda: clock[0], on_change=on_change)
+    assert _circuit_openings(collector) == {"login": 0, "profile_fetch": 0}
+
+    # Opens, then a failed trial opens it again
+    for now in (0.0, 30.0):
+        clock[0] = now
+        upstream.side_effect = [httpx2.ConnectError("refused")]
+        with pytest.raises(UpstreamError):
+            await pesu.authenticate("user", "pass")
+    assert _circuit_openings(collector) == {"login": 2, "profile_fetch": 0}
+
+    # Turning a request away while open, the next trial and closing are not openings
+    with pytest.raises(UpstreamUnavailableError):
+        await pesu.authenticate("user", "pass")
+    clock[0] = 60.0
+    upstream.side_effect = [make_response(json=login_payload)]
+    await pesu.authenticate("user", "pass")
+    assert _circuit_states(collector) == {"login": 0, "profile_fetch": 0}
+    assert _circuit_openings(collector) == {"login": 2, "profile_fetch": 0}
 
 
 @pytest.mark.asyncio

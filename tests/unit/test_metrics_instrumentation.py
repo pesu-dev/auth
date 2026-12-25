@@ -10,6 +10,7 @@ from app.exceptions.authentication import AuthenticationError, ProfileFetchError
 from app.metrics.collector import (
     HTTP_CLIENTS,
     PROFILE_FIELD_FILTERING,
+    UPSTREAM_ERRORS,
     UPSTREAM_LATENCY,
     UPSTREAM_REQUESTS,
     UPSTREAM_RESPONSES,
@@ -77,6 +78,48 @@ async def test_a_failing_login_is_recorded_as_an_error(pesu, collector, upstream
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["login", "profile_fetch"])
+@pytest.mark.parametrize(
+    ("error", "reason"),
+    [
+        (httpx2.ConnectTimeout("slow"), "connect_timeout"),
+        (httpx2.ReadTimeout("slow"), "response_timeout"),
+        (httpx2.WriteTimeout("slow"), "response_timeout"),
+        (httpx2.ConnectError("refused"), "connection_failed"),
+        (httpx2.ReadError("reset"), "connection_lost"),
+        (httpx2.RemoteProtocolError("Server disconnected without sending a response."), "connection_lost"),
+        (httpx2.DecodingError("bad gzip"), "other"),
+        (RuntimeError("our own bug"), "other"),
+    ],
+    ids=lambda value: value if isinstance(value, str) else type(value).__name__,
+)
+async def test_a_call_without_an_answer_is_counted_by_why(
+    pesu, collector, upstream, make_response, login_payload, operation, error, reason
+):
+    upstream.side_effect = [error] if operation == "login" else [make_response(json=login_payload), error]
+
+    with pytest.raises((UpstreamError, ProfileFetchError, RuntimeError)):
+        await pesu.authenticate("u", "p", profile=True)
+
+    snapshot = collector.snapshot()
+    # One reason for the one error, whatever it was, so the reasons always add up to the errors
+    assert list(snapshot.samples(UPSTREAM_ERRORS.name)) == [({"operation": operation, "reason": reason}, 1.0)]
+    assert snapshot.value(UPSTREAM_REQUESTS.name, operation=operation, outcome="error") == 1.0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [401, 500, 503])
+async def test_an_answer_from_pesu_has_no_failure_reason(pesu, collector, upstream, make_response, status):
+    """The status code already says what went wrong, in upstream_responses_total."""
+    upstream.side_effect = [make_response(status)]
+
+    with pytest.raises((AuthenticationError, UpstreamError)):
+        await pesu.authenticate("u", "p")
+
+    assert list(collector.snapshot().samples(UPSTREAM_ERRORS.name)) == []
+
+
+@pytest.mark.asyncio
 async def test_a_failed_profile_status_is_still_a_successful_call(
     pesu, collector, upstream, make_response, login_payload
 ):
@@ -106,6 +149,7 @@ async def test_a_cancelled_upstream_call_is_not_counted_as_an_error(pesu, collec
     snapshot = collector.snapshot()
     assert snapshot.value(UPSTREAM_REQUESTS.name, operation="login", outcome="cancelled") == 1.0
     assert snapshot.value(UPSTREAM_REQUESTS.name, operation="login", outcome="error") == 0.0
+    assert list(snapshot.samples(UPSTREAM_ERRORS.name)) == []
     # Still timed, so the three outcomes always sum to the number of calls attempted
     assert snapshot.value(f"{UPSTREAM_LATENCY.name}_count", operation="login") == 1.0
     # And the client is still closed

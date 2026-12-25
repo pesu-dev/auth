@@ -35,7 +35,7 @@ _INTERNAL_SERVER_ERROR = {
 # cumulative buckets are worked out from these by the code that serves them, so they cannot disagree.
 _LATENCIES: dict[str, dict[LabelKey, tuple[float, tuple[int, ...]]]] = {
     REQUEST_LATENCY.name: {
-        (): (482.761, (505, 5, 0, 0, 10, 109, 220, 192, 140, 65, 27, 7, 0, 0, 3, 0)),
+        (): (481.461, (508, 5, 0, 0, 10, 108, 219, 191, 140, 65, 27, 7, 0, 0, 3, 0)),
     },
     ROUTE_LATENCY.name: {
         (("method", "GET"), ("route", "/")): (0.08, (3, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)),
@@ -43,8 +43,8 @@ _LATENCIES: dict[str, dict[LabelKey, tuple[float, tuple[int, ...]]]] = {
         (("method", "GET"), ("route", "/metrics")): (0.36, (180, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)),
         (("method", "GET"), ("route", "/readme")): (0.008, (8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)),
         (("method", "POST"), ("route", "/authenticate")): (
-            481.9,
-            (12, 0, 0, 0, 10, 109, 220, 192, 140, 65, 27, 7, 0, 0, 3, 0),
+            480.6,
+            (15, 0, 0, 0, 10, 108, 219, 191, 140, 65, 27, 7, 0, 0, 3, 0),
         ),
     },
     AUTHENTICATION_LATENCY.name: {
@@ -52,7 +52,7 @@ _LATENCIES: dict[str, dict[LabelKey, tuple[float, tuple[int, ...]]]] = {
         (("profile", "true"),): (108.2, (0, 0, 0, 0, 0, 0, 6, 19, 46, 38, 17, 4, 0, 0, 0, 0)),
     },
     UPSTREAM_LATENCY.name: {
-        (("operation", "login"),): (432.8, (0, 0, 0, 0, 12, 118, 262, 214, 118, 31, 12, 4, 0, 0, 2, 0)),
+        (("operation", "login"),): (431.5, (0, 0, 0, 0, 12, 117, 261, 213, 118, 31, 12, 4, 0, 0, 2, 0)),
         (("operation", "profile_fetch"),): (47.3, (0, 0, 0, 21, 68, 29, 9, 3, 2, 0, 0, 0, 0, 0, 1, 0)),
     },
 }
@@ -125,7 +125,7 @@ pesu_auth_responses_total{status="200"} 1094
 pesu_auth_route_requests_total{method="GET",route="/"} 8
 # HELP pesu_auth_errors_total Errors rendered by an exception handler, by exception class.
 # TYPE pesu_auth_errors_total counter
-pesu_auth_errors_total{type="AuthenticationError"} 160
+pesu_auth_errors_total{type="AuthenticationError"} 157
 # HELP pesu_auth_authentication_requests_total Authentication requests, by whether profile data was requested.
 # TYPE pesu_auth_authentication_requests_total counter
 pesu_auth_authentication_requests_total{profile="false"} 640
@@ -143,6 +143,9 @@ pesu_auth_profile_field_filtering_total{enabled="false"} 90
 # HELP pesu_auth_profile_parse_errors_total Profile problems, keyed by what was missing, unreadable or unmapped.
 # TYPE pesu_auth_profile_parse_errors_total counter
 pesu_auth_profile_parse_errors_total{reason="unknown_campus_code"} 3
+# HELP pesu_auth_rate_limited_total Requests a rate limit turned away, by which limit.
+# TYPE pesu_auth_rate_limited_total counter
+pesu_auth_rate_limited_total{limit="ip"} 2
 # HELP pesu_auth_validation_errors_total Request validation failures, by the field that failed.
 # TYPE pesu_auth_validation_errors_total counter
 pesu_auth_validation_errors_total{field="password"} 4
@@ -165,6 +168,9 @@ pesu_auth_upstream_requests_total{operation="login",outcome="error"} 2
 # HELP pesu_auth_upstream_responses_total Responses from PESU Academy, by operation and status code.
 # TYPE pesu_auth_upstream_responses_total counter
 pesu_auth_upstream_responses_total{operation="login",status="200"} 611
+# HELP pesu_auth_upstream_errors_total Requests to PESU Academy that got no answer, by operation and why.
+# TYPE pesu_auth_upstream_errors_total counter
+pesu_auth_upstream_errors_total{operation="login",reason="response_timeout"} 2
 # HELP pesu_auth_upstream_latency_seconds Seconds spent waiting on PESU Academy, by operation.
 # TYPE pesu_auth_upstream_latency_seconds histogram
 """
@@ -174,15 +180,22 @@ pesu_auth_upstream_responses_total{operation="login",status="200"} 611
 # TYPE pesu_auth_upstream_circuit_state gauge
 pesu_auth_upstream_circuit_state{operation="login"} 0
 pesu_auth_upstream_circuit_state{operation="profile_fetch"} 0
+# HELP pesu_auth_upstream_circuit_opened_total Times each circuit breaker opened, failed trials included.
+# TYPE pesu_auth_upstream_circuit_opened_total counter
+pesu_auth_upstream_circuit_opened_total{operation="login"} 0
+pesu_auth_upstream_circuit_opened_total{operation="profile_fetch"} 0
 # HELP pesu_auth_http_clients_total Upstream HTTP client lifecycle. created minus closed is how many are still open.
 # TYPE pesu_auth_http_clients_total counter
-pesu_auth_http_clients_total{event="closed"} 773
+pesu_auth_http_clients_total{event="closed"} 770
 # HELP pesu_auth_lifespan_events_total Application lifespan events, by kind.
 # TYPE pesu_auth_lifespan_events_total counter
 pesu_auth_lifespan_events_total{event="startup"} 1
 # HELP pesu_auth_requests_in_flight Requests received but not yet answered.
 # TYPE pesu_auth_requests_in_flight gauge
 pesu_auth_requests_in_flight 1
+# HELP pesu_auth_build_info The running version and environment, as labels. Always 1.
+# TYPE pesu_auth_build_info gauge
+pesu_auth_build_info{environment="production",version="5.0.0"} 1
 # HELP pesu_auth_process_start_time_seconds Start time of the process since the Unix epoch, in seconds.
 # TYPE pesu_auth_process_start_time_seconds gauge
 pesu_auth_process_start_time_seconds 1757660400.12
@@ -190,12 +203,14 @@ pesu_auth_process_start_time_seconds 1757660400.12
 )
 
 _JSON_EXAMPLE = {
+    # A past version, never the running one: scripts/export_openapi.py replaces that one, and only where it stands alone
+    "build": {"environment": "production", "version": "5.0.0"},
     "startTimeSeconds": 1757660400.12,
     "uptimeSeconds": 86400.0,
     "requests": {"total": 1284, "success": 1102, "failed": 181},
     "latency": _latency(REQUEST_LATENCY),
     "authentication": {"total": 774, "withProfile": 134, "withoutProfile": 640},
-    "responsesByStatus": {"200": 1094, "308": 8, "400": 12, "401": 160, "500": 4, "502": 5},
+    "responsesByStatus": {"200": 1094, "308": 8, "400": 12, "401": 157, "429": 3, "500": 4, "502": 5},
     "requestsByRoute": {
         "GET /": {"requests": 8, "latency": _latency(ROUTE_LATENCY, method="GET", route="/")},
         "GET /health": {"requests": 302, "latency": _latency(ROUTE_LATENCY, method="GET", route="/health")},
@@ -207,14 +222,16 @@ _JSON_EXAMPLE = {
         },
     },
     "errorsByType": {
-        "AuthenticationError": 160,
+        "AuthenticationError": 157,
         "ProfileFetchError": 3,
+        "RateLimitError": 3,
         "RequestValidationError": 12,
         "RuntimeError": 4,
         "UpstreamError": 2,
     },
     "requestsInFlight": 1,
     "failuresByFault": {"client": 172, "server": 9},
+    "rateLimited": {"failed_logins": 1, "ip": 2},
     "validationErrorsByField": {"password": 4, "username": 8},
     "authenticationResults": {"failure": 169, "success": 604},
     "authenticationLatency": {
@@ -225,22 +242,25 @@ _JSON_EXAMPLE = {
     "profileParseErrors": {"missing_field": 2, "unexpected_value": 1, "unknown_campus_code": 3},
     "upstream": {
         "login": {
-            "success": 771,
+            "success": 768,
             "error": 2,
             "cancelled": 0,
+            "errorsByReason": {"response_timeout": 2},
             "latency": _latency(UPSTREAM_LATENCY, operation="login"),
-            "responsesByStatus": {"200": 611, "401": 160},
+            "responsesByStatus": {"200": 611, "401": 157},
         },
         "profile_fetch": {
             "success": 132,
             "error": 1,
             "cancelled": 0,
+            "errorsByReason": {"response_timeout": 1},
             "latency": _latency(UPSTREAM_LATENCY, operation="profile_fetch"),
             "responsesByStatus": {"200": 130, "502": 2},
         },
     },
     "upstreamCircuitState": {"login": 0, "profile_fetch": 0},
-    "httpClients": {"closed": 773, "created": 774},
+    "upstreamCircuitOpened": {"login": 0, "profile_fetch": 0},
+    "httpClients": {"closed": 770, "created": 771},
     "lifespanEvents": {"startup": 1},
 }
 

@@ -10,7 +10,7 @@ from app.exceptions.authentication import AuthenticationError, UpstreamError
 from app.exceptions.limits import ServerBusyError
 from app.metrics.collector import MetricsCollector
 from app.metrics.prometheus import PROMETHEUS_CONTENT_TYPE
-from app.ratelimit import SlidingWindowLimiter
+from app.ratelimit import FailedLoginLimiter, SlidingWindowLimiter
 
 boom_router = APIRouter()
 
@@ -52,6 +52,7 @@ def test_prometheus_endpoint_declares_every_family(client):
 def test_json_format_shape(client):
     body = client.get("/metrics?fmt=json").json()
     assert set(body) == {
+        "build",
         "startTimeSeconds",
         "uptimeSeconds",
         "requests",
@@ -69,6 +70,8 @@ def test_json_format_shape(client):
         "profileParseErrors",
         "upstream",
         "upstreamCircuitState",
+        "upstreamCircuitOpened",
+        "rateLimited",
         "httpClients",
         "lifespanEvents",
     }
@@ -308,6 +311,50 @@ def test_a_failed_login_is_not_timed_as_a_login(mock_authenticate, client, monke
 
     assert body["authenticationResults"] == {"failure": 5}
     assert [latency["count"] for latency in body["authenticationLatency"].values()] == [0, 0]
+
+
+@patch("app.app.pesu_academy.authenticate")
+def test_a_rate_limited_request_is_counted_by_which_limit(mock_authenticate, client, monkeypatch):
+    mock_authenticate.side_effect = AuthenticationError()
+
+    def sign_in():
+        return client.post("/authenticate", json={"username": "u", "password": "p"}).status_code
+
+    # The second try is over the limit for the address
+    monkeypatch.setattr("app.app.ip_rate_limiter", SlidingWindowLimiter(1, 60))
+    assert [sign_in(), sign_in()] == [401, 429]
+    monkeypatch.setattr("app.app.ip_rate_limiter", SlidingWindowLimiter(0, 60))
+    # The second and third are over the limit of failed logins for the username
+    monkeypatch.setattr("app.app.username_failure_limiter", FailedLoginLimiter(1, 900))
+    assert [sign_in(), sign_in(), sign_in()] == [401, 429, 429]
+    # Another login for the username is still running
+    limiter = FailedLoginLimiter(1, 900)
+    monkeypatch.setattr("app.app.username_failure_limiter", limiter)
+    with limiter.attempt("u"):
+        assert sign_in() == 429
+
+    body = client.get("/metrics?fmt=json").json()
+
+    assert body["rateLimited"] == {"failed_logins": 2, "ip": 1, "logins_in_progress": 1}
+    assert sum(body["rateLimited"].values()) == body["errorsByType"]["RateLimitError"]
+    assert '\npesu_auth_rate_limited_total{limit="ip"} 1\n' in client.get("/metrics").text
+
+
+@patch("app.app.pesu_academy.authenticate")
+def test_only_a_rate_limit_is_counted_as_one(mock_authenticate, client):
+    """The 503s turn a request away too, but errors_total already tells them apart."""
+    mock_authenticate.side_effect = ServerBusyError(retry_after=5)
+    client.post("/authenticate", json={"username": "u", "password": "p"})
+    assert client.get("/metrics?fmt=json").json()["rateLimited"] == {}
+
+
+def test_the_running_version_and_environment_are_in_both_formats(client):
+    """The counters start again with every deploy, so a saved read has to say which release it is from."""
+    health = client.get("/health").json()
+    build = {"version": health["version"], "environment": health["environment"]}
+    assert client.get("/metrics?fmt=json").json()["build"] == build
+    labels = f'environment="{build["environment"]}",version="{build["version"]}"'
+    assert f"\npesu_auth_build_info{{{labels}}} 1\n" in client.get("/metrics").text
 
 
 def test_validation_errors_are_recorded_by_field(client):

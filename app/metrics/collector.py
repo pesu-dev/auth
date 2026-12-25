@@ -112,6 +112,12 @@ FAILURES_BY_FAULT = MetricFamily(
     "counter",
     ("fault",),
 )
+RATE_LIMITED = MetricFamily(
+    f"{METRIC_PREFIX}rate_limited_total",
+    "Requests a rate limit turned away, by which limit.",
+    "counter",
+    ("limit",),
+)
 VALIDATION_ERRORS = MetricFamily(
     f"{METRIC_PREFIX}validation_errors_total",
     "Request validation failures, by the field that failed.",
@@ -155,6 +161,12 @@ UPSTREAM_RESPONSES = MetricFamily(
     "counter",
     ("operation", "status"),
 )
+UPSTREAM_ERRORS = MetricFamily(
+    f"{METRIC_PREFIX}upstream_errors_total",
+    "Requests to PESU Academy that got no answer, by operation and why.",
+    "counter",
+    ("operation", "reason"),
+)
 UPSTREAM_LATENCY = MetricFamily(
     f"{METRIC_PREFIX}upstream_latency_seconds",
     "Seconds spent waiting on PESU Academy, by operation.",
@@ -169,11 +181,25 @@ UPSTREAM_CIRCUIT_STATE = MetricFamily(
     # Both breakers start closed, and a gauge that is missing until its first change reads as no data
     seeds=tuple((("operation", operation),) for operation in UPSTREAM_OPERATIONS),
 )
+# The state above is only what it is when someone looks, so an outage between two looks shows up here alone
+UPSTREAM_CIRCUIT_OPENED = MetricFamily(
+    f"{METRIC_PREFIX}upstream_circuit_opened_total",
+    "Times each circuit breaker opened, failed trials included.",
+    "counter",
+    ("operation",),
+    seeds=tuple((("operation", operation),) for operation in UPSTREAM_OPERATIONS),
+)
 HTTP_CLIENTS = MetricFamily(
     f"{METRIC_PREFIX}http_clients_total",
     "Upstream HTTP client lifecycle. created minus closed is how many are still open.",
     "counter",
     ("event",),
+)
+BUILD_INFO = MetricFamily(
+    f"{METRIC_PREFIX}build_info",
+    "The running version and environment, as labels. Always 1.",
+    "gauge",
+    ("version", "environment"),
 )
 LIFESPAN_EVENTS = MetricFamily(
     f"{METRIC_PREFIX}lifespan_events_total",
@@ -195,17 +221,21 @@ FAMILIES: tuple[MetricFamily, ...] = (
     AUTHENTICATION_LATENCY,
     PROFILE_FIELD_FILTERING,
     PROFILE_PARSE_ERRORS,
+    RATE_LIMITED,
     VALIDATION_ERRORS,
     FAILURES_BY_FAULT,
     REQUEST_LATENCY,
     ROUTE_LATENCY,
     UPSTREAM_REQUESTS,
     UPSTREAM_RESPONSES,
+    UPSTREAM_ERRORS,
     UPSTREAM_LATENCY,
     UPSTREAM_CIRCUIT_STATE,
+    UPSTREAM_CIRCUIT_OPENED,
     HTTP_CLIENTS,
     LIFESPAN_EVENTS,
     REQUESTS_IN_FLIGHT,
+    BUILD_INFO,
     PROCESS_START_TIME,
 )
 

@@ -44,8 +44,10 @@ from app.metrics.collector import (
     AUTHENTICATION_LATENCY,
     AUTHENTICATION_REQUESTS,
     AUTHENTICATION_RESULTS,
+    BUILD_INFO,
     ERRORS_BY_TYPE,
     LIFESPAN_EVENTS,
+    RATE_LIMITED,
     VALIDATION_ERRORS,
     MetricsCollector,
 )
@@ -112,6 +114,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         raise ValueError(f"PESU_AUTH_ENVIRONMENT must be development, staging or production, not {environment!r}")
     require_trusted_proxies(environment)
     app.state.environment = environment
+    metrics.set(BUILD_INFO, 1, version=app.version, environment=environment)
 
     yield
 
@@ -245,6 +248,8 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
 async def pesu_exception_handler(request: Request, exc: PESUAcademyError) -> JSONResponse:
     """Handler for PESUAcademy specific errors."""
     metrics.increment(ERRORS_BY_TYPE, type=type(exc).__name__)
+    if isinstance(exc, RateLimitError):
+        metrics.increment(RATE_LIMITED, limit=exc.limit)
     # Severity follows the status code. A 4xx is an expected outcome -- a wrong password is the
     # API working correctly -- and logging one at ERROR with a traceback both buries real faults
     # and pages whoever alerts on the error rate. Only 5xx gets a stack trace.
@@ -443,6 +448,7 @@ async def authenticate(payload: RequestModel, request: Request) -> JSONResponse:
         # away counts as a failed authentication. The client's address is used only as the key.
         if (retry_after := ip_rate_limiter.hit(client_ip(request))) is not None:
             raise RateLimitError(
+                limit="ip",
                 retry_after=retry_after,
                 detail=f"Too many requests from the client signing in as user={username}.",
             )
