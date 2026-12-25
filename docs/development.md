@@ -179,43 +179,42 @@ The following checks are enforced:
   `.github/scripts/`, and in `tests/` checking the code without asking for annotations, which tests leave out. It
   also runs from `uv.lock`, and is configured in `pyproject.toml`'s `[tool.mypy]`; run it alone with
   `uv run --all-groups mypy`
-- ✅ `uv-lock` to check that `uv.lock` matches `pyproject.toml` (only in CI, see
-  [below](#files-ci-updates-for-you))
+- ✅ `uv-lock` to check that `uv.lock` matches `pyproject.toml`
 - ✅ `mdformat` to format Markdown files (with GFM support)
 - ✅ `end-of-file-fixer`, `trailing-whitespace`, `check-yaml`, `check-toml`, `check-added-large-files` for formatting
 - ✅ `check-symlinks` to catch broken links such as `AGENTS.md`; it also fails until the submodule is checked out
 - ✅ `name-tests-test` to enforce test naming conventions
 - ✅ `debug-statements` to prevent committed debugger calls, such as `pdb` or `breakpoint()`
 - ✅ `sync-agents` to check that `.github/agents/` matches the roles in the agent submodule
-- ✅ `export-openapi` to check that `openapi.json` matches the API (only in CI, see [below](#updating-openapijson))
+- ✅ `export-openapi` to check that `openapi.json` matches the API (see [below](#updating-openapijson))
 - ✅ A local `pytest` hook that runs the full test suite
 
 CI runs the same hooks in the `Pre-commit hooks` job, except `pytest`, because the tests run in the
-`Test suite & coverage` job. A PR that passes `uv run pre-commit run --all-files` locally also passes that job, once CI
-has updated the [generated files](#files-ci-updates-for-you). Add `--hook-stage manual` to check those too.
+`Test suite & coverage` job. A PR that passes `uv run pre-commit run --all-files` locally also passes that job.
 
 > [!WARNING]
 > You will not be able to commit code that fails these checks.
 
-### Files CI updates for you
+### If you forget a generated file
 
-On a pull request, *CI Checks* first updates what it can by itself, in a commit by the `pesu-dev-gh-app` bot:
+Raise the version, run `uv lock` and regenerate `openapi.json` yourself, as part of your change. In case you forget, *CI
+Checks* first looks for what is out of date on a pull request, and the `pesu-dev-gh-app` bot commits it to your branch:
 
-- **The version** in `pyproject.toml`, if it is still the one your branch started from, or `dev` has it already. It
-  becomes the next minor version. If you changed it yourself, it is left alone
-  (`.github/scripts/plan_version_update.py` decides).
-- **`uv.lock`**, to match `pyproject.toml`.
-- **`openapi.json`**, to match the API.
+- **The version** in `pyproject.toml` becomes the next minor version, if it is still the one your branch started from or
+  another pull request was merged with the same one. Any other version you set is left alone
+  (`.github/scripts/plan_version_update.py` decides), so set a patch or a major version yourself.
+- **`uv.lock`** is updated to match `pyproject.toml`.
+- **`openapi.json`** is updated to match the API. Check that its diff shows only what you meant to change.
 
-That commit gets a CI run of its own, so the other checks are skipped on the one before it. Run `git pull` before you
-push again.
+The other checks are skipped on your commit and run on the bot's instead. Run `git pull` before you push again.
 
-If `dev`'s version has changed since you branched, the bot merges `dev` into your branch first. It does the same when
-another pull request is merged with the version yours has (`.github/workflows/refresh_pull_requests.yml`), except on a
-draft, which waits for your next push. When `dev` conflicts with your branch, merge it yourself.
+If `dev`'s version has changed since you branched, the bot first merges `dev` into your branch. It also does that as soon
+as another pull request is merged with the version yours has (`.github/workflows/refresh_pull_requests.yml`). If it
+cannot, because of a conflict or because `dev` has a workflow change the bot may not push, merge `dev` yourself and keep
+`dev`'s version; the bot raises it after that.
 
-The checks for these files still run, so if the bot could not update them, CI fails and says what to run. The bot leaves
-the pull requests that only update the agent skills alone.
+The checks for these files still run, so if the bot could not update them, CI fails and says what to run. The bot does
+nothing on the pull requests that only update the agent skills.
 
 ### Checks that only run in CI
 
@@ -285,8 +284,8 @@ changes. Add the route to the endpoint table and its own section in the README t
 
 `openapi.json` at the root of the repository is a copy of the schema, so that a pull request that changes the API shows
 the change in its diff. It is generated: do not edit it by hand. When you change a route, a model or an example, or
-upgrade FastAPI or pydantic, CI [updates it on your pull request](#files-ci-updates-for-you). Check that its diff shows
-only what you meant to change. To see that before you push:
+upgrade FastAPI or pydantic, the `export-openapi` pre-commit hook fails if the file is out of date. Run this, check that
+the diff shows only what you meant to change, and commit the file:
 
 ```bash
 uv run python scripts/export_openapi.py

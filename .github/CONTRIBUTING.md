@@ -59,8 +59,7 @@ The standard workflow for contributing is as follows:
 1. Create a new branch for your feature or bug fix from the latest `dev`.
 1. Make your changes and commit them with clear, descriptive messages.
 1. Push your branch to the repository.
-1. Create a Pull Request (PR) from your branch against the `dev` branch (not `main`). CI may add a commit with the new
-   version and the generated files (see [Bump the Version](#-bump-the-version)), so pull before you push again.
+1. Create a Pull Request (PR) from your branch against the `dev` branch (not `main`).
 1. Wait for review and feedback from the maintainers, address any comments or suggestions.
 1. Once approved, your changes will be merged into the `dev` branch and deployed to staging for testing.
 1. Once merged into `dev` and CI passes, deployment to staging is triggered automatically.
@@ -117,8 +116,8 @@ How the submodule, its automatic updates and the generated agents work is descri
   be able to commit code that fails them, and CI runs the same hooks.
 - Add tests with every feature and bug fix. Coverage is measured over every Python file outside `tests/`, counting
   branches, and the gate is **100%**.
-- Do not edit `openapi.json` by hand. When you change the API, CI updates it on your pull request; check that its diff
-  shows only what you meant to change.
+- When you change the API, regenerate `openapi.json` with `uv run python scripts/export_openapi.py` and commit it. Do not
+  edit it by hand.
 - Never let a unit test reach PESU Academy; use the fixtures in `tests/unit/conftest.py`.
 - CI runs the live tests on every pull request. If you have a PESU Academy account to test with, run them locally too
   before you push a change to how the service talks to PESU Academy.
@@ -173,12 +172,9 @@ Use [Conventional Commits](https://www.conventionalcommits.org/) to keep commit 
 
 ### 🔢 Bump the Version
 
-Every pull request raises `version` in `pyproject.toml` by exactly one step from `dev`'s. **You do not need to do this
-yourself:** if you leave the version alone, CI raises it to the next minor version, in a commit on your pull request that
-also updates `uv.lock`, and `openapi.json` if you changed the API. Run `git pull` before you push again.
-
-If your change needs a patch or a major version instead, set it once for the whole pull request, and CI leaves it alone.
-For example, if the version on `dev` is `4.18.0`, the new version is one of:
+Every pull request raises `version` in `pyproject.toml` by exactly one step from `dev`'s, once for the whole pull
+request, and runs `uv lock` so `uv.lock` records the same version. For example, if the version on `dev` is `4.18.0`, the
+new version is one of:
 
 | Bump  | Next version | Use for…                                                                                                                                                  |
 | ----- | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -189,6 +185,11 @@ For example, if the version on `dev` is `4.18.0`, the new version is one of:
 The *Version check* in CI fails on anything else: an unchanged version, a skipped one such as `4.20.0`, or one that
 does not reset the numbers to its right, such as `4.19.1`. Only the automatic updates to the agent skills submodule,
 opened by the *Update agent skills* workflow or Dependabot, need no bump, as they change nothing in the image.
+
+**If you forget**, a bot does it on your pull request: it raises a version you have not changed to the next minor, and
+updates `uv.lock` and `openapi.json` if they are out of date. It never changes a version you set, unless another pull
+request was merged with the same one. Run `git pull` after it commits, before you push again.
+[docs/development.md](../docs/development.md#if-you-forget-a-generated-file) says exactly what it does.
 
 ### 📤 Push and Open a Pull Request
 

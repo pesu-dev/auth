@@ -67,9 +67,9 @@ jobs:
 
           echo "✅ PR passed origin and target branch checks."
 
-  # Works out what the pull request still needs: a version of its own, uv.lock and openapi.json. This runs its
-  # unreviewed code, so it only hands the files over; push_files, which has the app's token, runs none of it.
-  # If this fails, the checks below still run and say what is out of date.
+  # A safety net for what the author may have forgotten: a version of the pull request's own, uv.lock and openapi.json.
+  # This runs its unreviewed code, so it only hands the files over; push_files, which has the app's token, runs none of
+  # it. If this fails, the checks below still run and say what is out of date.
   generate_files:
     name: Generate files
     needs: [pr_source_checker]
@@ -96,13 +96,16 @@ jobs:
           python-version: "3.14"
           enable-cache: true
 
+      # The script comes from the merge with dev, because a branch made before the script existed does not have it
       - name: Decide what to do about the version
         id: plan
         run: |
           set -euo pipefail
+          git fetch --quiet origin "$GITHUB_SHA"
+          git archive FETCH_HEAD .github/scripts | tar -x -C "$RUNNER_TEMP"
           git show "$(git merge-base origin/dev HEAD):pyproject.toml" > "${RUNNER_TEMP}/fork.toml"
           git show origin/dev:pyproject.toml > "${RUNNER_TEMP}/dev.toml"
-          uv run --no-project python .github/scripts/plan_version_update.py \
+          uv run --no-project python "${RUNNER_TEMP}/.github/scripts/plan_version_update.py" \
             --fork-pyproject "${RUNNER_TEMP}/fork.toml" \
             --head-pyproject pyproject.toml \
             --dev-pyproject "${RUNNER_TEMP}/dev.toml" | tee -a "$GITHUB_OUTPUT"
@@ -163,22 +166,24 @@ jobs:
           client-id: ${{ secrets.RELEASE_BOT_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
           permission-contents: write
-          permission-pull-requests: write
 
+      # This call answers once the merge is made or refused. The one behind the "Update branch" button only queues it,
+      # and if that failed later, this run would have skipped the checks with no other run to do them.
       - name: Merge dev into the branch
         id: merge
         if: steps.app-token.outputs.token && needs.generate_files.outputs.action == 'merge'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          NUMBER: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
         run: |
           set -euo pipefail
-          if gh api -X PUT "repos/${GITHUB_REPOSITORY}/pulls/${NUMBER}/update-branch" -f expected_head_sha="$HEAD_SHA" --jq .message; then
+          # Empty when the branch already has all of dev. Refused when they conflict, and GitHub may also refuse when dev
+          # changed a workflow, which the app has no permission for; the author can still merge it then.
+          if URL=$(gh api "repos/${GITHUB_REPOSITORY}/merges" -f base="$BRANCH" -f head=dev --jq .html_url) && [ -n "$URL" ]; then
             echo "pushed=true" >> "$GITHUB_OUTPUT"
-            echo "::notice::Merged dev into the branch, because dev has a new version. The new commit gets its own run."
+            echo "::notice::Merged dev, which has a new version, in ${URL}, which gets its own run. Pull before you push again."
           else
-            echo "::warning::Could not merge dev into the branch. Merge it yourself; the version is raised after that."
+            echo "::warning::dev has a new version, but could not be merged into the branch. Merge it yourself; the version is raised after that."
           fi
 
       - name: Download the changed files
@@ -250,7 +255,7 @@ jobs:
         env:
           SKIP: pytest
           RUFF_OUTPUT_FORMAT: github
-        run: uv run pre-commit run --all-files --hook-stage manual --show-diff-on-failure
+        run: uv run pre-commit run --all-files --show-diff-on-failure
 
   test_runner:
     name: Test suite & coverage

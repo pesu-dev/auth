@@ -2,7 +2,7 @@
 # dev into each of them, and the CI run that starts raises the version again (generate_files in ci_checks.yml). Without
 # it they would fail only in the merge queue, after their review.
 #
-# A pull request that conflicts with dev is left to its author, and a draft gets its version on its next push.
+# A pull request it cannot merge dev into, such as one that conflicts, is left to its author.
 name: Refresh pull requests
 
 on:
@@ -32,7 +32,7 @@ jobs:
           client-id: ${{ secrets.RELEASE_BOT_CLIENT_ID }}
           private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
           permission-contents: write
-          permission-pull-requests: write
+          permission-pull-requests: read
 
       - name: Merge dev into each
         env:
@@ -46,14 +46,16 @@ jobs:
           }
           DEV_VERSION=$(version_at dev)
           PULLS=$(gh api --paginate "${REPO}/pulls?state=open&base=dev&per_page=100" --jq '.[]
-            | select((.draft | not) and .head.repo.full_name == env.GITHUB_REPOSITORY)
+            | select(.head.repo.full_name == env.GITHUB_REPOSITORY)
             | select(.user.login | IN("dependabot[bot]", "pesu-dev-gh-app[bot]") | not)
-            | "\(.number) \(.head.sha)"')
-          while read -r NUMBER HEAD_SHA; do
+            | "\(.number) \(.head.sha) \(.head.ref)"')
+          while read -r NUMBER HEAD_SHA BRANCH; do
             [ -n "$NUMBER" ] || continue
-            if [ "$(version_at "$HEAD_SHA")" != "$DEV_VERSION" ]; then
-              echo "#${NUMBER} has a version of its own."
-            elif gh api -X PUT "${REPO}/pulls/${NUMBER}/update-branch" -f expected_head_sha="$HEAD_SHA" --jq .message; then
+            if ! VERSION=$(version_at "$HEAD_SHA"); then
+              echo "::warning::Could not read the version of #${NUMBER}, so it was left alone."
+            elif [ "$VERSION" != "$DEV_VERSION" ]; then
+              echo "#${NUMBER} has ${VERSION}, which is still its own."
+            elif gh api "${REPO}/merges" -f base="$BRANCH" -f head=dev --jq .html_url; then
               echo "::notice::Merged dev into #${NUMBER}, which had also claimed ${DEV_VERSION}."
             else
               echo "::warning::Could not merge dev into #${NUMBER}, which had also claimed ${DEV_VERSION}. Its author has to."

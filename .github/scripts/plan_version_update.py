@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Decide what .github/workflows/ci_checks.yml should do about the version of a pull request.
 
+The author should have raised it already; this is for when they forgot, or somebody else was faster.
+
 A version the developer changed is theirs and is kept. One they did not change, or one that another pull
 request has taken since, becomes dev's next minor version. When dev's version has moved since the branch
 left it, dev has to be merged into the branch first: both sides would otherwise change the same line.
