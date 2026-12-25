@@ -58,6 +58,9 @@ repos:
         name: Check uv.lock matches pyproject.toml
         entry: uv lock --check
         language: system
+        # Only CI runs this (--hook-stage manual), after it has updated uv.lock on the pull request if somebody forgot;
+        # a commit is not held up for it
+        stages: [manual]
         files: ^(pyproject\.toml|uv\.lock)$
         pass_filenames: false
 
@@ -75,6 +78,8 @@ repos:
         name: Check openapi.json matches the API
         entry: uv run --frozen python scripts/export_openapi.py --check
         language: system
+        # Only in CI, like uv-lock
+        stages: [manual]
         files: ^(app/.*\.py|scripts/export_openapi\.py|openapi\.json|uv\.lock)$
         pass_filenames: false
 

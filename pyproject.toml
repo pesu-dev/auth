@@ -1,6 +1,6 @@
 [project]
 name = "pesu-auth"
-version = "5.34.0"
+version = "5.35.0"
 description = "A simple API to authenticate PESU credentials using PESU Academy."
 readme = "README.md"
 requires-python = ">=3.14"
@@ -60,7 +60,7 @@ show_missing = true
 exclude_also = ['if __name__ == "__main__":']
 
 [tool.pytest.ini_options]
-pythonpath = ["."]
+pythonpath = [".", ".github/scripts"]
 markers = [
     "secret_required: marks tests that require secrets or environment variables (e.g. TEST_PRN, TEST_PASSWORD)"
 ]
@@ -100,9 +100,10 @@ strict = true
 # field for a required one
 plugins = ["pydantic.mypy"]
 # Module names come from these roots rather than from __init__.py files, which tests/ and scripts/ do not have.
-# scripts/benchmark is a root of its own because its scripts import util as a top-level module.
+# scripts/benchmark and .github/scripts are roots of their own because their scripts import each other as top-level
+# modules.
 explicit_package_bases = true
-mypy_path = ["$MYPY_CONFIG_FILE_DIR/scripts/benchmark", "$MYPY_CONFIG_FILE_DIR"]
+mypy_path = ["$MYPY_CONFIG_FILE_DIR/scripts/benchmark", "$MYPY_CONFIG_FILE_DIR/.github/scripts", "$MYPY_CONFIG_FILE_DIR"]
 
 # Tests are left unannotated on purpose (ruff exempts them from ANN), so mypy checks their bodies without
 # asking for annotations

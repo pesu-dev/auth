@@ -186,6 +186,11 @@ The *Version check* in CI fails on anything else: an unchanged version, a skippe
 does not reset the numbers to its right, such as `4.19.1`. Only the automatic updates to the agent skills submodule,
 opened by the *Update agent skills* workflow or Dependabot, need no bump, as they change nothing in the image.
 
+**If you forget**, a bot does it on your pull request: it raises a version you have not changed to the next minor, and
+updates `uv.lock` and `openapi.json` if they are out of date. It never changes a version you set, unless another pull
+request was merged with the same one. Run `git pull` after it commits, before you push again.
+[docs/development.md](../docs/development.md#if-you-forget-a-generated-file) says exactly what it does.
+
 ### 📤 Push and Open a Pull Request
 
 1. Push your branch to the repository:
