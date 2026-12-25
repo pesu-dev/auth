@@ -64,10 +64,11 @@ def service():
 
 @pytest.fixture
 def unused_url():
-    """An address that refuses connections: its port is taken for the test, but nothing listens on it."""
-    with socket.socket() as taken:
-        taken.bind(("127.0.0.1", 0))
-        yield f"http://127.0.0.1:{taken.getsockname()[1]}"
+    """An address that refuses connections. Its port was free a moment ago, and is closed again."""
+    with socket.socket() as free:
+        free.bind(("127.0.0.1", 0))
+        port = free.getsockname()[1]
+    return f"http://127.0.0.1:{port}"
 
 
 @pytest.fixture(params=["PesuAuth", "AsyncPesuAuth"])
