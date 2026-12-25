@@ -67,9 +67,163 @@ jobs:
 
           echo "✅ PR passed origin and target branch checks."
 
+  # Works out what the pull request still needs: a version of its own, uv.lock and openapi.json. This runs its
+  # unreviewed code, so it only hands the files over; push_files, which has the app's token, runs none of it.
+  # If this fails, the checks below still run and say what is out of date.
+  generate_files:
+    name: Generate files
+    needs: [pr_source_checker]
+    # These bots' pull requests only move the agent skills, and update_skills.yml merges only the exact change it made
+    if: >-
+      github.event_name == 'pull_request' &&
+      !contains(fromJSON('["dependabot[bot]", "pesu-dev-gh-app[bot]"]'), github.event.pull_request.user.login)
+    runs-on: ubuntu-latest
+    outputs:
+      action: ${{ steps.plan.outputs.action }}
+      changed: ${{ steps.collect.outputs.changed }}
+    steps:
+      # The branch itself, not its merge with dev, because the files are committed to the branch
+      - name: Checkout the branch
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v9.0.0
+        with:
+          python-version: "3.14"
+          enable-cache: true
+
+      - name: Decide what to do about the version
+        id: plan
+        run: |
+          set -euo pipefail
+          git show "$(git merge-base origin/dev HEAD):pyproject.toml" > "${RUNNER_TEMP}/fork.toml"
+          git show origin/dev:pyproject.toml > "${RUNNER_TEMP}/dev.toml"
+          uv run --no-project python .github/scripts/plan_version_update.py \
+            --fork-pyproject "${RUNNER_TEMP}/fork.toml" \
+            --head-pyproject pyproject.toml \
+            --dev-pyproject "${RUNNER_TEMP}/dev.toml" | tee -a "$GITHUB_OUTPUT"
+
+      # Merging dev starts a new run, which generates the files from the merged branch
+      - name: Generate the files
+        id: collect
+        if: steps.plan.outputs.action != 'merge'
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [ -n "$VERSION" ]; then
+            uv version --frozen "$VERSION"
+          fi
+          uv lock
+          # An app that does not start is for the tests to report
+          uv run --locked --no-dev python scripts/export_openapi.py ||
+            echo "::warning::openapi.json was not updated, because the app could not be imported."
+          mkdir "${RUNNER_TEMP}/generated"
+          git diff --name-only -- pyproject.toml uv.lock openapi.json | tee /dev/stderr |
+            xargs -r cp -t "${RUNNER_TEMP}/generated"
+          if [ -n "$(ls "${RUNNER_TEMP}/generated")" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Hand the changed files over
+        if: steps.collect.outputs.changed == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: generated-files
+          path: ${{ runner.temp }}/generated
+          retention-days: 1
+          overwrite: true
+
+  # Commits those files to the pull request, or merges dev into it. Either starts a new run for the new commit, so the
+  # rest of this one is skipped: it would only repeat the live tests' logins. Every other check waits for this one, and
+  # says so in full in its `if`: by default GitHub would also skip it whenever generate_files was skipped.
+  push_files:
+    name: Update the pull request
+    needs: [pr_source_checker, generate_files]
+    # Also when generate_files was skipped, as it is outside pull requests, or failed
+    if: ${{ !cancelled() && needs.pr_source_checker.result == 'success' }}
+    runs-on: ubuntu-latest
+    env:
+      # Empty in a run that gets no secrets; the checks below then ask the contributor for the update instead
+      CLIENT_ID: ${{ secrets.RELEASE_BOT_CLIENT_ID }}
+      UPDATE: ${{ needs.generate_files.outputs.action == 'merge' || needs.generate_files.outputs.changed == 'true' }}
+    outputs:
+      pushed: ${{ steps.merge.outputs.pushed || steps.commit.outputs.pushed }}
+    steps:
+      # The app rather than GITHUB_TOKEN, whose commits start no CI
+      - name: Generate release bot token
+        id: app-token
+        if: env.UPDATE == 'true' && env.CLIENT_ID != ''
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets.RELEASE_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Merge dev into the branch
+        id: merge
+        if: steps.app-token.outputs.token && needs.generate_files.outputs.action == 'merge'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if gh api -X PUT "repos/${GITHUB_REPOSITORY}/pulls/${NUMBER}/update-branch" -f expected_head_sha="$HEAD_SHA" --jq .message; then
+            echo "pushed=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::Merged dev into the branch, because dev has a new version. The new commit gets its own run."
+          else
+            echo "::warning::Could not merge dev into the branch. Merge it yourself; the version is raised after that."
+          fi
+
+      - name: Download the changed files
+        if: steps.app-token.outputs.token && needs.generate_files.outputs.changed == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: generated-files
+          path: generated
+
+      # Only these three names are read, whatever was handed over. GitHub makes the commit, and refuses if somebody has
+      # pushed to the branch since.
+      - name: Commit the changed files
+        id: commit
+        if: steps.app-token.outputs.token && needs.generate_files.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          ADDITIONS="[]"
+          NAMES=""
+          for NAME in pyproject.toml uv.lock openapi.json; do
+            [ -f "generated/${NAME}" ] && [ ! -L "generated/${NAME}" ] || continue
+            base64 -w0 "generated/${NAME}" > contents
+            ADDITIONS=$(jq --arg path "$NAME" --rawfile contents contents '. + [{$path, $contents}]' <<< "$ADDITIONS")
+            NAMES="${NAMES:+${NAMES}, }${NAME}"
+          done
+          jq --arg headline "chore: update ${NAMES}" '{
+            query: "mutation($input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: $input) { commit { url } } }",
+            variables: {input: {
+              branch: {repositoryNameWithOwner: env.GITHUB_REPOSITORY, branchName: env.BRANCH},
+              expectedHeadOid: env.HEAD_SHA,
+              message: {$headline},
+              fileChanges: {additions: .}
+            }}
+          }' <<< "$ADDITIONS" > commit.json
+          URL=$(gh api graphql --input commit.json --jq .data.createCommitOnBranch.commit.url)
+          echo "pushed=true" >> "$GITHUB_OUTPUT"
+          echo "::notice::Updated ${NAMES} in ${URL}, which gets its own run. Pull before you push again."
+
   pre_commit:
     name: Pre-commit hooks
-    needs: [pr_source_checker]
+    needs: [push_files]
+    if: ${{ !cancelled() && needs.push_files.result == 'success' && needs.push_files.outputs.pushed != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code with submodules
@@ -96,11 +250,12 @@ jobs:
         env:
           SKIP: pytest
           RUFF_OUTPUT_FORMAT: github
-        run: uv run pre-commit run --all-files --show-diff-on-failure
+        run: uv run pre-commit run --all-files --hook-stage manual --show-diff-on-failure
 
   test_runner:
     name: Test suite & coverage
-    needs: [pr_source_checker]
+    needs: [push_files]
+    if: ${{ !cancelled() && needs.push_files.result == 'success' && needs.push_files.outputs.pushed != 'true' }}
     runs-on: ubuntu-latest
     env:
       TEST_NAME: ${{ secrets.TEST_NAME }}
@@ -139,8 +294,8 @@ jobs:
 
   pr_image_build:
     name: Build image on PR
-    needs: [pr_source_checker]
-    if: github.event_name == 'pull_request'
+    needs: [push_files]
+    if: ${{ github.event_name == 'pull_request' && !cancelled() && needs.push_files.result == 'success' && needs.push_files.outputs.pushed != 'true' }}
     # The reusable workflow's job asks for packages: write (it can push), and a called job cannot get more than its
     # caller grants. With push: false nothing is published.
     permissions:
@@ -157,7 +312,8 @@ jobs:
   # the run.
   version_check:
     name: Version check
-    needs: [pr_source_checker]
+    needs: [push_files]
+    if: ${{ !cancelled() && needs.push_files.result == 'success' && needs.push_files.outputs.pushed != 'true' }}
     runs-on: ubuntu-latest
     # pull-requests: read finds the pull request behind a merge-queue or push run
     permissions:
@@ -222,7 +378,8 @@ jobs:
 
   container_checks:
     name: Container security & smoke test
-    needs: [pr_source_checker]
+    needs: [push_files]
+    if: ${{ !cancelled() && needs.push_files.result == 'success' && needs.push_files.outputs.pushed != 'true' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -283,18 +440,20 @@ jobs:
     name: Greenlight - CI checks
     needs:
       - pr_source_checker
+      - push_files
       - pre_commit
       - test_runner
       - pr_image_build
       - container_checks
       - version_check
-    if: always()
+    if: always() && needs.push_files.outputs.pushed != 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Collect CI check statuses
         env:
           CHECK_RESULTS: >-
             pr_source_checker=${{ needs.pr_source_checker.result }}
+            push_files=${{ needs.push_files.result }}
             pre_commit=${{ needs.pre_commit.result }}
             test_runner=${{ needs.test_runner.result }}
             pr_image_build=${{ needs.pr_image_build.result }}
@@ -311,7 +470,13 @@ jobs:
             echo "  - ${name}: ${result}"
 
             case "${result}" in
-              success|skipped)
+              success)
+                ;;
+              skipped)
+                # Only pull requests build this image. Anything else that was skipped has checked nothing.
+                if [ "${name}" != "pr_image_build" ] || [ "${GITHUB_EVENT_NAME}" = "pull_request" ]; then
+                  failed=1
+                fi
                 ;;
               failure|cancelled)
                 failed=1
