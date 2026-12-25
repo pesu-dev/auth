@@ -1,16 +1,19 @@
-# Moves the agent skills submodule, .agents/pesudev-skills, to pesu-dev/skills' latest commit, through a pull request
-# that merges itself once CI passes. The change was reviewed in pesu-dev/skills, and no image is built from it.
+# Moves the agent skills submodule, .agents/pesudev-skills, to the last commit in pesu-dev/skills that changed common/
+# or auth/, through a pull request that merges itself once CI passes. The change was reviewed in pesu-dev/skills, and no
+# image is built from it.
 #
-#   1. pesu-dev/skills starts this when a merge to its main changes auth/. It opens the pull request, or updates the one
-#      already open: there is one at a time, on one branch.
+#   1. pesu-dev/skills starts this when a merge to its main changes common/ or auth/. It opens the pull request, or
+#      updates the one already open: there is one at a time, on one branch.
 #   2. When CI Checks pass on the pull request, this runs again and merges it, if it is still exactly the change this
 #      workflow would make and passed every check dev requires (.github/scripts/check_skills_merge.py).
 #
 # If CI fails, the pull request stays open, and re-running CI until it passes merges it. To hold one, convert it to a
-# draft. Nobody else should push to its branch: such a pull request is not merged, and the next update replaces it.
-# Started by hand on dev, this does whichever step is due. Dependabot (.github/dependabot.yml) checks on weekdays, for
-# anything this misses; its pull requests wait for a maintainer. Neither needs a version bump
-# (.github/scripts/check_version_bump.py).
+# draft. Nobody else should push to its branch: such a pull request is not merged, and the next update or daily check replaces it.
+#
+# pesu-dev/skills also starts this once a day, in case a run was missed or failed. That run, like one started by hand on
+# dev, does whichever step is due. So closing the pull request does not hold it: the next one opens it again.
+#
+# The pull request needs no version bump (.github/scripts/check_version_bump.py).
 name: Update agent skills
 
 on:
@@ -39,6 +42,7 @@ concurrency:
 
 env:
   SUBMODULE: .agents/pesudev-skills
+  PROJECT: auth
   BRANCH: chore/bump-agent-skills
 
 jobs:
@@ -54,24 +58,29 @@ jobs:
         uses: actions/checkout@v7
         with:
           ref: dev
+          # The submodule's whole history too, to find the last commit that changed common/ or auth/
+          fetch-depth: 0
           submodules: true
           persist-credentials: false
 
-      # The latest commit is read from pesu-dev/skills itself, never from the event that started the run. The Copilot
-      # agents are generated from the skills' roles, so they change in the same pull request.
-      - name: Move the submodule to the latest commit
+      # The commit is read from pesu-dev/skills itself, never from the event that started the run. It is the last one
+      # that changed common/ or auth/, not the newest: a change to another project's folder starts nothing here, so if it
+      # moved the target while CI ran, the pull request would never match and never merge. The Copilot agents are
+      # generated from the skills' roles, so they change in the same pull request.
+      - name: Move the submodule to the last change
         id: update
         run: |
           set -euo pipefail
           OLD_SHA=$(git rev-parse "HEAD:${SUBMODULE}")
-          git -C "$SUBMODULE" fetch --quiet --depth=1 origin main
-          git -C "$SUBMODULE" checkout --quiet --detach FETCH_HEAD
-          NEW_SHA=$(git -C "$SUBMODULE" rev-parse HEAD)
-          if [ "$OLD_SHA" = "$NEW_SHA" ]; then
-            echo "::notice::dev already has pesu-dev/skills ${NEW_SHA}; nothing to do."
+          git -C "$SUBMODULE" fetch --quiet origin main
+          NEW_SHA=$(git -C "$SUBMODULE" log -1 --first-parent --format=%H FETCH_HEAD -- common "$PROJECT")
+          # dev can be on a newer commit, if somebody moved the submodule by hand. Never move it back.
+          if git -C "$SUBMODULE" merge-base --is-ancestor "$NEW_SHA" "$OLD_SHA"; then
+            echo "::notice::dev already has the last change to common/ or ${PROJECT}/ in pesu-dev/skills, ${NEW_SHA}; nothing to do."
             echo "changed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          git -C "$SUBMODULE" checkout --quiet --detach "$NEW_SHA"
           python3 scripts/sync_agents.py
           git add "$SUBMODULE" .github/agents
           echo "Moving pesu-dev/skills from ${OLD_SHA} to ${NEW_SHA}:"
@@ -94,7 +103,7 @@ jobs:
           REPO="repos/${GITHUB_REPOSITORY}"
           NUMBER=$(gh api "${REPO}/pulls?state=open&base=dev&head=${GITHUB_REPOSITORY_OWNER}:${BRANCH}" --jq '.[0].number // empty')
           echo "number=${NUMBER}" >> "$GITHUB_OUTPUT"
-          if [ -z "$NUMBER" ] || ! git fetch --quiet --depth=2 origin "$BRANCH" ||
+          if [ -z "$NUMBER" ] || ! git fetch --quiet origin "$BRANCH" ||
             [ "$(git diff FETCH_HEAD^ FETCH_HEAD)" != "$(git diff --cached)" ]; then
             echo "same=false" >> "$GITHUB_OUTPUT"
             if [ "$GITHUB_EVENT_NAME" = "workflow_run" ]; then
@@ -144,11 +153,11 @@ jobs:
           gh auth setup-git
           PULLS="repos/${GITHUB_REPOSITORY}/pulls"
           TITLE="chore: update the agent skills to pesu-dev/skills ${NEW_SHA:0:7}"
-          BODY="Moves the agent skills submodule, \`${SUBMODULE}\`, to pesu-dev/skills' latest commit: [what changed](https://github.com/pesu-dev/skills/compare/${OLD_SHA}...${NEW_SHA}).
+          BODY="Moves the agent skills submodule, \`${SUBMODULE}\`, to the last commit in pesu-dev/skills that changed \`common/\` or \`${PROJECT}/\`: [what changed](https://github.com/pesu-dev/skills/compare/${OLD_SHA}...${NEW_SHA}).
 
           **This merges itself once CI passes**, because the change was reviewed in pesu-dev/skills. If CI fails, it stays open; re-running CI until it passes merges it. To hold it, convert it to a draft; once it is ready again, start the *Update agent skills* workflow by hand on \`dev\`.
 
-          The workflow opened this and updates it when pesu-dev/skills changes again, replacing anything pushed to its branch. Any changes in \`.github/agents/\` were generated from the skills' roles by \`scripts/sync_agents.py\`. It needs no version bump, because no image is built from the files it changes."
+          The workflow opened this and updates it when either folder changes there again, replacing anything pushed to its branch. Any changes in \`.github/agents/\` were generated from the skills' roles by \`scripts/sync_agents.py\`. It needs no version bump, because no image is built from the files it changes."
 
           # The address with the bot's user ID is the one GitHub links to its account
           BOT_ID=$(gh api "users/${APP_SLUG}%5Bbot%5D" --jq .id)
