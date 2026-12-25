@@ -160,6 +160,8 @@ API. The response's **Copy** button copies only the body, without its status or 
 name, the Explorer shows the version from `/openapi.json` and the environment from `/health`
 (`development`, `staging` or `production`).
 
+The specification is also in this repository as [`openapi.json`](openapi.json), with `0.0.0` in place of the version.
+
 ### Response headers
 
 Every response includes the following baseline security headers:

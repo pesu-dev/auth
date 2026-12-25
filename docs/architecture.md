@@ -19,7 +19,8 @@ PESUAuth is a small, stateless FastAPI service. It has no database. Between requ
 | `app/docs/`         | The OpenAPI request and response examples for each route                                               |
 | `app/templates/`    | `playground.html`, the API Explorer served at `/`                                                      |
 | `app/request_id.py` | Request ID validation, UUIDv4 fallback, `request_id_var`, `RequestIdFilter`, and request ID middleware |
-| `scripts/`          | The test runner, the coding agent generator and the benchmarks                                         |
+| `openapi.json`      | A generated copy of the schema (see [development.md](development.md#updating-openapijson))             |
+| `scripts/`          | The test runner, the coding agent generator, the OpenAPI schema export and the benchmarks              |
 | `tests/`            | Unit, functional and integration tests (see [testing.md](testing.md))                                  |
 
 ## How a request is handled
