@@ -1,5 +1,6 @@
 import asyncio
 import json
+import socket
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -59,6 +60,14 @@ def service():
     fake.server.shutdown()
     thread.join()
     fake.server.server_close()
+
+
+@pytest.fixture
+def unused_url():
+    """An address that refuses connections: its port is taken for the test, but nothing listens on it."""
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", 0))
+        yield f"http://127.0.0.1:{taken.getsockname()[1]}"
 
 
 @pytest.fixture(params=["PesuAuth", "AsyncPesuAuth"])

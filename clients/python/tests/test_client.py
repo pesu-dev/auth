@@ -176,11 +176,9 @@ def test_no_answer_in_time(sign_in, service):
         sign_in(timeout=0.05)
 
 
-def test_no_connection(call, service, username, password):
-    service.server.server_close()
-
+def test_no_connection(call, unused_url, username, password):
     with pytest.raises(PesuAuthConnectionError, match="The request failed: ConnectError") as caught:
-        call(service.url, "authenticate", username, password)
+        call(unused_url, "authenticate", username, password)
 
     # httpx2's own error holds the request, and so the password
     assert caught.value.__cause__ is None
