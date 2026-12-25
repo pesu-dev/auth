@@ -8,7 +8,8 @@
 #      workflow would make and passed every check dev requires (.github/scripts/check_skills_merge.py).
 #
 # If CI fails, the pull request stays open, and re-running CI until it passes merges it. To hold one, convert it to a
-# draft. Nobody else should push to its branch: such a pull request is not merged, and the next update or daily check replaces it.
+# draft. Nobody else should push to its branch: such a pull request is not merged, and the next update or daily check
+# replaces it.
 #
 # pesu-dev/skills also starts this once a day, in case a run was missed or failed. That run, like one started by hand on
 # dev, does whichever step is due. So closing the pull request does not hold it: the next one opens it again.
