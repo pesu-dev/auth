@@ -285,14 +285,14 @@ def send_otp(email: str) -> bool:
 We use GitHub labels to categorize and prioritize issues and pull requests. Here’s a guide to help you understand what
 each label means:
 
-### 🧭 Frontend or Backend
+### 🧭 Frontend or API
 
 Every issue has exactly one of these, along with any others that fit:
 
 | Label      | Description                                                         |
 | ---------- | ------------------------------------------------------------------- |
 | `frontend` | 🎨 The API Explorer page and anything else users see in the browser |
-| `backend`  | 🛠️ Everything else: the API, its docs, tests, CI and deployment     |
+| `api`      | ⚙️ Everything else: the API, its docs, tests, CI and deployment     |
 
 ### 🧑‍💻 Contribution Level
 
@@ -336,12 +336,6 @@ Every issue has exactly one of these, along with any others that fit:
 | `authentication`  | 🔐 Login, token handling, error flows                    |
 | `pesuacademy`     | 🎓 PESUAcademy client, authentication, and profile logic |
 | `student profile` | 🧑‍🎓 Profile response parsing & field mapping logic        |
-
-### 🧠 Meta / Organization
-
-| Label | Description                                    |
-| ----- | ---------------------------------------------- |
-| `api` | ⚙️ Core FastAPI application and route handlers |
 
 > [!NOTE]
 > When opening or triaging issues and PRs, feel free to suggest an appropriate label. Maintainers will review
