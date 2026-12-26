@@ -156,6 +156,7 @@ def test_failed_logins_up_to_the_limit_then_every_login_is_turned_away(failures,
     # Until the first failure is 900 seconds old
     assert _retry_after(error) == 800
     assert error.detail == "Too many failed logins for user=user."
+    assert error.limit == "failed_logins"
 
 
 def test_usernames_are_compared_without_case(failures):
@@ -197,6 +198,7 @@ def test_logins_still_in_progress_count_against_the_limit(failures):
     assert _retry_after(exc_info.value) == IN_FLIGHT_RETRY_AFTER_SECONDS
     # The log does not call it failed logins, which would read as someone guessing the password
     assert exc_info.value.detail == "Too many logins in progress for user=USER."
+    assert exc_info.value.limit == "logins_in_progress"
 
 
 def test_a_burst_of_concurrent_logins_cannot_exceed_the_limit(failures):

@@ -1,6 +1,8 @@
 import pytest
+from pydantic import TypeAdapter
 
 from app.metrics.collector import (
+    AUTHENTICATION_LATENCY,
     AUTHENTICATION_REQUESTS,
     ERRORS_BY_TYPE,
     REQUEST_LATENCY,
@@ -13,6 +15,7 @@ from app.metrics.collector import (
     MetricsCollector,
 )
 from app.models import MetricsModel
+from app.models.metrics import LatencyModel, UpstreamOperationModel
 
 
 @pytest.fixture
@@ -55,6 +58,41 @@ def test_average_latency_is_the_mean(collector):
     assert model.latency.sum_seconds == 3.0
     assert model.latency.count == 2
     assert model.latency.average_seconds == 1.5
+
+
+def test_latency_has_percentiles_and_buckets(collector):
+    for seconds in [0.35] * 90 + [4.0] * 10:
+        collector.observe(REQUEST_LATENCY, seconds)
+    latency = MetricsModel.from_snapshot(collector.snapshot()).latency
+    # The average alone would say 0.7 s, which no request took
+    assert latency.average_seconds == pytest.approx(0.715)
+    assert latency.p50_seconds == pytest.approx(0.3 + 0.1 * 50 / 90)
+    assert latency.p95_seconds == pytest.approx(2.5 + 2.5 * 5 / 10)
+    assert latency.p99_seconds == pytest.approx(2.5 + 2.5 * 9 / 10)
+    assert latency.buckets["0.3"] == 0
+    assert latency.buckets["0.4"] == 90
+    assert latency.buckets["+Inf"] == 100
+
+
+def test_login_latency_is_split_by_profile(collector):
+    collector.observe(AUTHENTICATION_LATENCY, 0.5, profile="false")
+    collector.observe(AUTHENTICATION_LATENCY, 0.9, profile="true")
+    collector.observe(AUTHENTICATION_LATENCY, 0.7, profile="true")
+    latency = MetricsModel.from_snapshot(collector.snapshot()).authentication_latency
+    assert set(latency) == {"false", "true"}
+    assert latency["false"].count == 1
+    assert latency["true"].count == 2
+    assert latency["true"].average_seconds == pytest.approx(0.8)
+
+
+@pytest.mark.parametrize("model", [MetricsModel, LatencyModel, UpstreamOperationModel])
+def test_every_field_s_example_is_complete(model):
+    """An example that holds a whole latency or operation needs every field of it, or it documents an old shape."""
+    for name, field in model.model_fields.items():
+        if field.json_schema_extra:
+            example = field.json_schema_extra["example"]
+            adapter = TypeAdapter(field.annotation)
+            assert adapter.dump_python(adapter.validate_python(example), by_alias=True) == example, name
 
 
 def test_authentication_total_is_the_sum_of_both_splits(collector):
@@ -104,13 +142,22 @@ def test_model_dump_uses_camel_case_aliases(collector):
     assert "requestsByRoute" in dumped
     assert "startTimeSeconds" in dumped
     assert dumped["authentication"].keys() == {"total", "withProfile", "withoutProfile"}
-    assert dumped["latency"].keys() == {"sumSeconds", "count", "averageSeconds"}
+    assert dumped["latency"].keys() == {
+        "sumSeconds",
+        "count",
+        "averageSeconds",
+        "p50Seconds",
+        "p95Seconds",
+        "p99Seconds",
+        "buckets",
+    }
 
 
-def test_average_seconds_is_present_and_null_rather_than_omitted(collector):
+def test_the_average_and_percentiles_are_present_and_null_rather_than_omitted(collector):
     """Consumers get a stable shape: the key exists on a fresh process rather than appearing later."""
     dumped = MetricsModel.from_snapshot(collector.snapshot()).model_dump(by_alias=True)
-    assert dumped["latency"]["averageSeconds"] is None
+    for key in ("averageSeconds", "p50Seconds", "p95Seconds", "p99Seconds"):
+        assert dumped["latency"][key] is None
 
 
 def test_upstream_operations_are_grouped(collector):
@@ -155,6 +202,27 @@ def test_single_label_families_collapse_to_mappings(collector):
     assert model.authentication_results == {"failure": 1}
     assert model.profile_parse_errors == {"unknown_campus_code": 1}
     assert model.http_clients == {"created": 1}
+
+
+def test_upstream_errors_are_grouped_by_reason(collector):
+    from app.metrics.collector import UPSTREAM_ERRORS, UPSTREAM_REQUESTS
+
+    collector.increment(UPSTREAM_REQUESTS, 3, operation="login", outcome="error")
+    collector.increment(UPSTREAM_ERRORS, 2, operation="login", reason="response_timeout")
+    collector.increment(UPSTREAM_ERRORS, operation="login", reason="connection_failed")
+    collector.increment(UPSTREAM_REQUESTS, operation="profile_fetch", outcome="success")
+
+    upstream = MetricsModel.from_snapshot(collector.snapshot()).upstream
+    assert upstream["login"].errors_by_reason == {"connection_failed": 1, "response_timeout": 2}
+    assert upstream["profile_fetch"].errors_by_reason == {}
+
+
+def test_the_build_is_empty_until_the_app_has_started(collector):
+    from app.metrics.collector import BUILD_INFO
+
+    assert MetricsModel.from_snapshot(collector.snapshot()).build == {}
+    collector.set(BUILD_INFO, 1, version="1.2.3", environment="staging")
+    assert MetricsModel.from_snapshot(collector.snapshot()).build == {"version": "1.2.3", "environment": "staging"}
 
 
 def test_in_flight_is_reported(collector):

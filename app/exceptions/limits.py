@@ -4,8 +4,12 @@ Each carries a Retry-After header saying how long to wait. All errors inherit fr
 """
 
 import math
+from typing import Literal
 
 from app.exceptions.base import ErrorCode, PESUAcademyError
+
+# The limits a request can reach: the values of rate_limited_total's limit label
+RateLimit = Literal["ip", "failed_logins", "logins_in_progress"]
 
 
 def _retry_after_header(seconds: float) -> dict[str, str]:
@@ -30,6 +34,7 @@ class RateLimitError(PESUAcademyError):
         self,
         message: str = "Too many requests. Please try again later.",
         *,
+        limit: RateLimit,
         retry_after: float,
         detail: str | None = None,
     ) -> None:
@@ -37,11 +42,13 @@ class RateLimitError(PESUAcademyError):
 
         Args:
             message (str): What the caller is told.
+            limit (RateLimit): Which limit was reached, for the metrics. The caller is not told.
             retry_after (float): Seconds until the limit lets the request through, for the Retry-After header.
             detail (str | None): What the log is told: the username and which limit was reached. Never an IP
                 address, which is personal data.
         """
         super().__init__(message, status_code=429, headers=_retry_after_header(retry_after), detail=detail)
+        self.limit = limit
 
 
 class UpstreamUnavailableError(PESUAcademyError):

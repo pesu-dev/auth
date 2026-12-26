@@ -8,7 +8,7 @@ import time
 from contextlib import asynccontextmanager, nullcontext
 from datetime import datetime, timedelta, timezone
 from functools import partial
-from typing import TYPE_CHECKING, Any, get_args
+from typing import TYPE_CHECKING, Any, Literal, get_args
 
 import httpx2
 from pydantic import ValidationError
@@ -24,7 +24,9 @@ from app.metrics.collector import (
     HTTP_CLIENTS,
     PROFILE_FIELD_FILTERING,
     PROFILE_PARSE_ERRORS,
+    UPSTREAM_CIRCUIT_OPENED,
     UPSTREAM_CIRCUIT_STATE,
+    UPSTREAM_ERRORS,
     UPSTREAM_LATENCY,
     UPSTREAM_REQUESTS,
     UPSTREAM_RESPONSES,
@@ -68,10 +70,39 @@ _UNAVAILABLE_ERRORS: dict[UpstreamOperation, type[UpstreamUnavailableError]] = {
     "profile_fetch": ProfileUnavailableError,
 }
 
+# Why a call to PESU Academy failed: the values of upstream_errors_total's reason label
+UpstreamErrorReason = Literal["connect_timeout", "response_timeout", "connection_failed", "connection_lost", "other"]
+
 # Strong references to in-flight client closes. A close that outlives the coroutine which asked
 # for it (see _close_client_quietly) would otherwise be a bare task, free to be garbage collected
 # mid-flight. See https://docs.python.org/3/library/asyncio-task.html#asyncio.create_task
 _CLOSE_TASKS: set[asyncio.Task[None]] = set()
+
+
+def _error_reason(error: httpx2.HTTPError) -> UpstreamErrorReason:
+    """Name why a call to PESU Academy failed.
+
+    Args:
+        error (httpx2.HTTPError): What the HTTP client raised.
+
+    Returns:
+        UpstreamErrorReason: A timeout while connecting, or while waiting for the answer; a connection that was
+            refused or could not be set up (DNS and TLS included), or was dropped before the whole answer arrived; or
+            anything else, such as an answer that could not be decoded.
+    """
+    match error:
+        case httpx2.ConnectTimeout():
+            return "connect_timeout"
+        case httpx2.TimeoutException():
+            return "response_timeout"
+        case httpx2.ConnectError():
+            return "connection_failed"
+        # A server that closes the connection without answering is a protocol error to httpx2, not a network one. An
+        # answer that is not HTTP raises the same class
+        case httpx2.NetworkError() | httpx2.RemoteProtocolError():
+            return "connection_lost"
+        case _:
+            return "other"
 
 
 @asynccontextmanager
@@ -107,6 +138,8 @@ async def _upstream_call(
     # Pessimistic default, corrected once the body returns. Anything that escapes without setting
     # it -- a timeout, a connection failure -- is an error, which is the right assumption to fail to.
     outcome = "error"
+    # Why, for an "error"; an exception from our own code stays "other"
+    reason: UpstreamErrorReason = "other"
     # Whether PESU failed, for the breaker; None for an ending that says nothing about PESU
     failed: bool | None = None
     try:
@@ -118,12 +151,15 @@ async def _upstream_call(
         # would spike the upstream error rate on every deploy and every abandoned request.
         outcome = "cancelled"
         raise
-    except httpx2.HTTPError:
+    except httpx2.HTTPError as e:
         failed = True
+        reason = _error_reason(e)
         raise
     finally:
         # In a finally, so every call is counted and timed exactly once however it ended
         metrics.increment(UPSTREAM_REQUESTS, operation=operation, outcome=outcome)
+        if outcome == "error":
+            metrics.increment(UPSTREAM_ERRORS, operation=operation, reason=reason)
         metrics.observe(UPSTREAM_LATENCY, time.perf_counter() - started, operation=operation)
         # A status exists whenever a response came back, even if something later went wrong with it
         status = getattr(sink[0], "status_code", None) if sink else None
@@ -317,6 +353,8 @@ class PESUAcademy:
         """
         # self._metrics looked up at call time, so a test that swaps the collector sees the gauge move
         self._metrics.set(UPSTREAM_CIRCUIT_STATE, float(state), operation=operation)
+        if state is CircuitState.OPEN:
+            self._metrics.increment(UPSTREAM_CIRCUIT_OPENED, operation=operation)
 
     async def _login(self, client: httpx2.AsyncClient, username: str, password: str) -> LoginResponse:
         """Log in to PESU Academy.

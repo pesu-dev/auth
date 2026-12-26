@@ -380,8 +380,10 @@ curl -H "Authorization: Bearer <token>" http://localhost:5000/metrics
 | `401`    | A token is configured and the request did not carry it. Carries `WWW-Authenticate: Bearer` |
 | `500`    | An unexpected failure, rendered by the catch-all handler like on any other endpoint        |
 
-See [docs/metrics.md](docs/metrics.md) for how the counters are collected, what each metric means, full example
-responses, and how to protect and scrape the endpoint.
+Latencies are histograms, and the JSON view adds the average and the estimated 50th, 95th and 99th percentiles.
+
+See [docs/metrics.md](docs/metrics.md) for how the counters are collected, what each metric means, how to read the
+percentiles, full example responses, and how to protect and scrape the endpoint.
 
 ### `/readme`
 

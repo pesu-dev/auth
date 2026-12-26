@@ -60,17 +60,35 @@ def _render_labels(labels: Mapping[str, str]) -> str:
 
 
 def _render_series(snapshot: MetricsSnapshot, name: str) -> Iterator[str]:
-    """Yield one sample line per label set recorded against a stored series.
+    """Yield one sample line per label set recorded against a counter or gauge family.
 
     Args:
         snapshot (MetricsSnapshot): The snapshot to read.
-        name (str): The stored series name, including any _sum or _count suffix.
+        name (str): The family's name.
 
     Yields:
         str: A rendered sample line.
     """
     for labels, value in snapshot.samples(name):
         yield f"{name}{_render_labels(labels)} {_render_value(value)}"
+
+
+def render_histogram(snapshot: MetricsSnapshot, name: str) -> Iterator[str]:
+    """Yield every sample line of a histogram family, one label set after another.
+
+    Args:
+        snapshot (MetricsSnapshot): The snapshot to read.
+        name (str): The family's name, without a suffix.
+
+    Yields:
+        str: A rendered sample line: for each label set its buckets, in increasing order, then its sum and count.
+    """
+    for labels, count in snapshot.samples(f"{name}_count"):
+        for bound, cumulative in snapshot.buckets(name, **labels).items():
+            yield f"{name}_bucket{_render_labels({**labels, 'le': bound})} {cumulative}"
+        matcher = _render_labels(labels)
+        yield f"{name}_sum{matcher} {_render_value(snapshot.value(f'{name}_sum', **labels))}"
+        yield f"{name}_count{matcher} {_render_value(count)}"
 
 
 def render_prometheus(snapshot: MetricsSnapshot) -> str:
@@ -86,8 +104,6 @@ def render_prometheus(snapshot: MetricsSnapshot) -> str:
     for family in FAMILIES:
         lines.append(f"# HELP {family.name} {family.documentation.translate(_DOCUMENTATION_ESCAPES)}")
         lines.append(f"# TYPE {family.name} {family.metric_type}")
-        # A summary is stored as two series; a counter or a gauge as one.
-        names = (f"{family.name}_sum", f"{family.name}_count") if family.metric_type == "summary" else (family.name,)
-        for name in names:
-            lines.extend(_render_series(snapshot, name))
+        render = render_histogram if family.metric_type == "histogram" else _render_series
+        lines.extend(render(snapshot, family.name))
     return "\n".join(lines) + "\n"

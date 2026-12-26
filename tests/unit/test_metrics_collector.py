@@ -1,8 +1,13 @@
+import math
+import random
+
 import pytest
 
 from app.metrics.collector import (
+    AUTHENTICATION_LATENCY,
     AUTHENTICATION_REQUESTS,
     FAMILIES,
+    LATENCY_BUCKETS,
     PROCESS_START_TIME,
     REQUEST_LATENCY,
     REQUESTS_IN_FLIGHT,
@@ -22,9 +27,10 @@ def test_unlabelled_families_are_seeded_at_zero(collector):
     for family in FAMILIES:
         if family.labels or family is PROCESS_START_TIME:
             continue
-        if family.metric_type == "summary":
+        if family.metric_type == "histogram":
             assert snapshot.value(f"{family.name}_sum") == 0.0
             assert snapshot.value(f"{family.name}_count") == 0.0
+            assert set(snapshot.buckets(family.name).values()) == {0}
         else:
             assert snapshot.value(family.name) == 0.0
 
@@ -46,16 +52,15 @@ def test_a_labelled_family_s_seeds_are_seeded_at_zero(collector):
     ]
 
 
-def test_seeds_are_seeded_for_a_summary_too(monkeypatch):
-    family = MetricFamily(
-        "pesu_auth_seeded_seconds", "Seeded.", "summary", ("operation",), seeds=((("operation", "x"),),)
-    )
-    monkeypatch.setattr("app.metrics.collector.FAMILIES", (family,))
+def test_seeds_are_seeded_for_a_histogram_too(collector):
+    """Both kinds of login are there from the start, so neither first appears in the middle of a rate()."""
+    snapshot = collector.snapshot()
 
-    snapshot = MetricsCollector(clock=lambda: 1000.0).snapshot()
-
-    assert snapshot.value(f"{family.name}_sum", operation="x") == 0.0
-    assert snapshot.value(f"{family.name}_count", operation="x") == 0.0
+    for suffix in ("sum", "count"):
+        assert list(snapshot.samples(f"{AUTHENTICATION_LATENCY.name}_{suffix}")) == [
+            ({"profile": "false"}, 0.0),
+            ({"profile": "true"}, 0.0),
+        ]
 
 
 def test_every_seed_uses_its_family_s_labels():
@@ -130,12 +135,116 @@ def test_observe_records_sum_and_count(collector):
     assert snapshot.value(f"{REQUEST_LATENCY.name}_count") == 2.0
 
 
-def test_observe_keeps_labelled_summaries_apart(collector):
+def test_observe_keeps_labelled_histograms_apart(collector):
     collector.observe(ROUTE_LATENCY, 1.5, method="GET", route="/health")
     collector.observe(ROUTE_LATENCY, 0.5, method="POST", route="/authenticate")
     snapshot = collector.snapshot()
     assert snapshot.value(f"{ROUTE_LATENCY.name}_sum", method="GET", route="/health") == 1.5
     assert snapshot.value(f"{ROUTE_LATENCY.name}_count", method="POST", route="/authenticate") == 1.0
+    assert snapshot.buckets(ROUTE_LATENCY.name, method="GET", route="/health")["0.5"] == 0
+    assert snapshot.buckets(ROUTE_LATENCY.name, method="POST", route="/authenticate")["0.5"] == 1
+
+
+def test_the_buckets_are_increasing_and_labelled_as_prometheus_writes_them(collector):
+    assert list(LATENCY_BUCKETS) == sorted(set(LATENCY_BUCKETS))
+    labels = list(collector.snapshot().buckets(REQUEST_LATENCY.name))
+    assert labels[-1] == "+Inf"
+    assert [float(label) for label in labels[:-1]] == list(LATENCY_BUCKETS)
+    # A whole number has no decimal point, and nothing is in scientific notation
+    assert {"0.005", "1", "2.5", "10", "20"} <= set(labels)
+
+
+@pytest.mark.parametrize(
+    ("seconds", "first_bucket"),
+    [
+        (0.0, "0.005"),
+        (0.005, "0.005"),
+        (0.0051, "0.025"),
+        (0.54, "0.6"),
+        (1.0, "1"),
+        (10.0, "10"),
+        # What a call that runs into the 10-second timeout measures
+        (10.2, "20"),
+        (20.0, "20"),
+        (20.1, "+Inf"),
+    ],
+)
+def test_an_observation_counts_in_every_bucket_at_or_above_it(collector, seconds, first_bucket):
+    """`le` means less than or equal, so a value on a bound belongs to that bucket."""
+    collector.observe(REQUEST_LATENCY, seconds)
+
+    buckets = collector.snapshot().buckets(REQUEST_LATENCY.name)
+
+    labels = list(buckets)
+    position = labels.index(first_bucket)
+    assert list(buckets.values()) == [0] * position + [1] * (len(labels) - position)
+
+
+def test_the_last_bucket_is_the_count(collector):
+    for seconds in (0.001, 0.3, 0.3, 4.0, 60.0):
+        collector.observe(REQUEST_LATENCY, seconds)
+    snapshot = collector.snapshot()
+    assert snapshot.buckets(REQUEST_LATENCY.name)["+Inf"] == snapshot.value(f"{REQUEST_LATENCY.name}_count") == 5
+
+
+def test_a_histogram_never_observed_has_empty_buckets(collector):
+    buckets = collector.snapshot().buckets(ROUTE_LATENCY.name, method="GET", route="/health")
+    assert len(buckets) == len(LATENCY_BUCKETS) + 1
+    assert set(buckets.values()) == {0}
+
+
+def test_a_quantile_is_interpolated_within_its_bucket(collector):
+    """Worked by hand: 10 observations, 4 of them up to 0.4 s and 6 more up to 0.5 s.
+
+    The median is the 5th, which is 1/6 of the way into the second bucket; the 95th percentile is the 9.5th.
+    """
+    for seconds in [0.35] * 4 + [0.45] * 6:
+        collector.observe(REQUEST_LATENCY, seconds)
+    snapshot = collector.snapshot()
+
+    assert snapshot.quantile(REQUEST_LATENCY.name, 0.4) == pytest.approx(0.4)
+    assert snapshot.quantile(REQUEST_LATENCY.name, 0.5) == pytest.approx(0.4 + 0.1 * 1 / 6)
+    assert snapshot.quantile(REQUEST_LATENCY.name, 0.95) == pytest.approx(0.4 + 0.1 * 5.5 / 6)
+
+
+def test_the_first_bucket_starts_at_zero(collector):
+    collector.observe(REQUEST_LATENCY, 0.001)
+    assert collector.snapshot().quantile(REQUEST_LATENCY.name, 0.5) == pytest.approx(0.0025)
+
+
+def test_a_quantile_beyond_the_last_bound_is_the_last_bound(collector):
+    """Nothing says how far beyond it, so the bound is returned, as histogram_quantile does."""
+    collector.observe(REQUEST_LATENCY, 60.0)
+    assert collector.snapshot().quantile(REQUEST_LATENCY.name, 0.5) == LATENCY_BUCKETS[-1]
+
+
+def test_a_quantile_of_nothing_is_none(collector):
+    assert collector.snapshot().quantile(REQUEST_LATENCY.name, 0.5) is None
+
+
+def test_a_quantile_is_of_its_own_label_set(collector):
+    collector.observe(ROUTE_LATENCY, 0.001, method="GET", route="/health")
+    collector.observe(ROUTE_LATENCY, 4.0, method="POST", route="/authenticate")
+    snapshot = collector.snapshot()
+    assert snapshot.quantile(ROUTE_LATENCY.name, 0.99, method="GET", route="/health") <= 0.005
+    assert snapshot.quantile(ROUTE_LATENCY.name, 0.99, method="POST", route="/authenticate") > 2.5
+
+
+def test_a_quantile_falls_in_the_bucket_of_the_exact_one(collector):
+    """The estimate can be off by no more than the width of the bucket the exact percentile is in."""
+    generator = random.Random(202)
+    latencies = sorted(generator.lognormvariate(math.log(0.54), 0.5) for _ in range(3000))
+    for seconds in latencies:
+        collector.observe(REQUEST_LATENCY, seconds)
+    snapshot = collector.snapshot()
+
+    for q in (0.5, 0.95, 0.99):
+        exact = latencies[math.ceil(q * len(latencies)) - 1]
+        upper = next(bound for bound in LATENCY_BUCKETS if exact <= bound)
+        lower = max((bound for bound in LATENCY_BUCKETS if bound < upper), default=0.0)
+        estimate = snapshot.quantile(REQUEST_LATENCY.name, q)
+        assert estimate is not None
+        assert lower < estimate <= upper
 
 
 def test_snapshot_is_isolated_from_later_mutation(collector):
@@ -144,6 +253,14 @@ def test_snapshot_is_isolated_from_later_mutation(collector):
     collector.increment(REQUESTS_TOTAL)
     assert before.value(REQUESTS_TOTAL.name) == 0.0
     assert collector.snapshot().value(REQUESTS_TOTAL.name) == 1.0
+
+
+def test_a_snapshot_s_buckets_are_isolated_from_later_mutation(collector):
+    collector.observe(REQUEST_LATENCY, 0.5)
+    before = collector.snapshot()
+    collector.observe(REQUEST_LATENCY, 0.5)
+    assert before.buckets(REQUEST_LATENCY.name)["+Inf"] == 1
+    assert collector.snapshot().buckets(REQUEST_LATENCY.name)["+Inf"] == 2
 
 
 def test_snapshot_value_defaults_to_zero_for_an_unrecorded_series(collector):
@@ -198,7 +315,7 @@ def test_a_label_cannot_shadow_the_amount(collector):
 def test_a_label_cannot_shadow_the_observation(collector):
     from app.metrics.collector import MetricFamily
 
-    family = MetricFamily("pesu_auth_odd_seconds", "doc", "summary", ("seconds",))
+    family = MetricFamily("pesu_auth_odd_seconds", "doc", "histogram", ("seconds",))
     collector.observe(family, 1.5, seconds="x")
     assert collector.snapshot().value(f"{family.name}_sum", seconds="x") == 1.5
 
@@ -224,15 +341,21 @@ def test_family_names_are_unique():
     assert len(names) == len(set(names))
 
 
-def test_no_family_name_collides_with_a_summary_series():
-    """A counter named `x_sum` would be indistinguishable from the sum series of a summary `x`."""
-    summary_series = {
+def test_no_family_name_collides_with_a_histogram_series():
+    """A counter named `x_sum` would be indistinguishable from the sum series of a histogram `x`."""
+    histogram_series = {
         f"{family.name}_{suffix}"
         for family in FAMILIES
-        if family.metric_type == "summary"
-        for suffix in ("sum", "count")
+        if family.metric_type == "histogram"
+        for suffix in ("bucket", "sum", "count")
     }
-    assert summary_series.isdisjoint({family.name for family in FAMILIES})
+    assert histogram_series.isdisjoint({family.name for family in FAMILIES})
+
+
+def test_no_histogram_has_a_label_named_le():
+    """Prometheus keeps `le` for the buckets' bounds."""
+    for family in FAMILIES:
+        assert "le" not in family.labels, family.name
 
 
 def test_every_family_name_is_a_valid_prometheus_identifier():
