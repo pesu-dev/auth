@@ -3,14 +3,11 @@
 How `/metrics` collects its counters, what each one means, and how to protect and scrape the endpoint. The request
 parameters and responses are in the [README](../README.md#metrics).
 
-The counters for both hosted environments are charted on the public
-[metrics dashboard](https://loyalplateau1250.grafana.net/public-dashboards/bd1df85e9420490f88978906b0d9fbdf).
-
 ## How collection works
 
 Everything is counted **in this process, in memory**. There is no database and no external dependency, and the counters
 **reset to zero when the process restarts**, which on the hosted environments is often. The process start time
-(`startTimeSeconds` in JSON, `process_start_time_seconds` in Prometheus) is exposed so a dashboard can tell a restart
+(`startTimeSeconds` in JSON, `process_start_time_seconds` in Prometheus) is exposed so a scraper can tell a restart
 apart from a drop in traffic.
 
 Collection happens at three layers, and which layer records what is deliberate:
