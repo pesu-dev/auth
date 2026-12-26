@@ -285,6 +285,15 @@ def send_otp(email: str) -> bool:
 We use GitHub labels to categorize and prioritize issues and pull requests. Here’s a guide to help you understand what
 each label means:
 
+### 🧭 Frontend or API
+
+Every issue has exactly one of these, along with any others that fit:
+
+| Label      | Description                                                         |
+| ---------- | ------------------------------------------------------------------- |
+| `frontend` | 🎨 The API Explorer page and anything else users see in the browser |
+| `api`      | ⚙️ Everything else: the API, its docs, tests, CI and deployment     |
+
 ### 🧑‍💻 Contribution Level
 
 | Label              | Description                                                   |
@@ -328,15 +337,12 @@ each label means:
 | `pesuacademy`     | 🎓 PESUAcademy client, authentication, and profile logic |
 | `student profile` | 🧑‍🎓 Profile response parsing & field mapping logic        |
 
-### 🧠 Meta / Organization
-
-| Label | Description                                    |
-| ----- | ---------------------------------------------- |
-| `api` | ⚙️ Core FastAPI application and route handlers |
-
 > [!NOTE]
 > When opening or triaging issues and PRs, feel free to suggest an appropriate label. Maintainers will review
 > and apply them accordingly.
+>
+> Every issue is also tracked on the [PESU Dev Megaboard](https://github.com/orgs/pesu-dev/projects/4), the project
+> board for all of PESU Dev. Maintainers add new issues to it, so you don't have to.
 
 ## 🧩 Feature Suggestions
 
