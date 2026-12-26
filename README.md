@@ -38,23 +38,19 @@ failed logins each username can have; see [Rate limits](#rate-limits).
 - You can access the PESUAuth API endpoints [here](https://pesuauth.onrender.com/).
 - You can view the health status of the API on the health check pages for
   [production](https://xzlk85cp.status.cron-job.org) and [staging](https://6ns95sgb.status.cron-job.org).
-- You can view detailed metrics and KPIs for both environments on the
-  [PESUAuth metrics dashboard](https://loyalplateau1250.grafana.net/public-dashboards/bd1df85e9420490f88978906b0d9fbdf),
-  built from the counters that [`/metrics`](#metrics) exposes.
 
 #### API Status
 
-| **Environment** | **Check**                        | **Status**                                                                                                                                                                                           |
-| --------------- | -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Production      | Docs                             | ![Docs](https://api.cron-job.org/jobs/4424640/69701a6f8df1d307/status-7.svg)                                                                                                                         |
-| Production      | Health                           | ![Health](https://api.cron-job.org/jobs/6338038/9feb0f217be714ec/status-7.svg)                                                                                                                       |
-| Production      | Authentication                   | ![Authentication](https://api.cron-job.org/jobs/5672615/1d744f1dc18fb505/status-7.svg)                                                                                                               |
-| Production      | Authentication with Profile Data | ![Authentication with profile](https://api.cron-job.org/jobs/4424663/d5a30351867acec9/status-7.svg)                                                                                                  |
-| Staging         | Docs                             | ![Docs](https://api.cron-job.org/jobs/6382167/bc84078c3b85999c/status-7.svg)                                                                                                                         |
-| Staging         | Health                           | ![Health](https://api.cron-job.org/jobs/6382168/e38759ed59c0d9c1/status-7.svg)                                                                                                                       |
-| Staging         | Authentication                   | ![Authentication](https://api.cron-job.org/jobs/6382175/226ee5764400bf01/status-7.svg)                                                                                                               |
-| Staging         | Authentication with Profile Data | ![Authentication with profile](https://api.cron-job.org/jobs/6382173/5cff341ab10ab962/status-7.svg)                                                                                                  |
-|                 | Detailed metrics and KPIs        | [![Grafana](https://img.shields.io/badge/Grafana-metrics%20%26%20KPIs-F46800?logo=grafana&logoColor=white)](https://loyalplateau1250.grafana.net/public-dashboards/bd1df85e9420490f88978906b0d9fbdf) |
+| **Environment** | **Check**                        | **Status**                                                                                          |
+| --------------- | -------------------------------- | --------------------------------------------------------------------------------------------------- |
+| Production      | Docs                             | ![Docs](https://api.cron-job.org/jobs/4424640/69701a6f8df1d307/status-7.svg)                        |
+| Production      | Health                           | ![Health](https://api.cron-job.org/jobs/6338038/9feb0f217be714ec/status-7.svg)                      |
+| Production      | Authentication                   | ![Authentication](https://api.cron-job.org/jobs/5672615/1d744f1dc18fb505/status-7.svg)              |
+| Production      | Authentication with Profile Data | ![Authentication with profile](https://api.cron-job.org/jobs/4424663/d5a30351867acec9/status-7.svg) |
+| Staging         | Docs                             | ![Docs](https://api.cron-job.org/jobs/6382167/bc84078c3b85999c/status-7.svg)                        |
+| Staging         | Health                           | ![Health](https://api.cron-job.org/jobs/6382168/e38759ed59c0d9c1/status-7.svg)                      |
+| Staging         | Authentication                   | ![Authentication](https://api.cron-job.org/jobs/6382175/226ee5764400bf01/status-7.svg)              |
+| Staging         | Authentication with Profile Data | ![Authentication with profile](https://api.cron-job.org/jobs/6382173/5cff341ab10ab962/status-7.svg) |
 
 > [!NOTE]
 > All timestamps are in UTC.

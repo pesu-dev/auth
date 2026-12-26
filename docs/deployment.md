@@ -61,9 +61,9 @@ newest release.
 ## Monitoring
 
 - The status pages above check both environments' docs, health and authentication regularly.
-- The [metrics dashboard](https://loyalplateau1250.grafana.net/public-dashboards/bd1df85e9420490f88978906b0d9fbdf)
-  charts the counters from `/metrics` for both environments. The counters reset when a service restarts, which on
-  Render is often.
+- Read metrics directly from `/metrics` on each environment; add `?fmt=json` to read them by hand. In production,
+  `/metrics` requires the `METRICS_TOKEN` described in [Protecting the endpoint](metrics.md#protecting-the-endpoint).
+  The counters reset when a service restarts, which on Render is often.
 - A `503` from the authentication checks means calls to PESU Academy are paused because it has been failing
   (`upstream_circuit_state{operation="login"}` reads `2`, and `errors_total` counts `UpstreamUnavailableError`), or that
   20 logins were already in progress (`ServerBusyError`). When only the profile calls are failing,
