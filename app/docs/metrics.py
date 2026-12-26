@@ -168,7 +168,7 @@ pesu_auth_upstream_requests_total{operation="login",outcome="error"} 2
 # HELP pesu_auth_upstream_responses_total Responses from PESU Academy, by operation and status code.
 # TYPE pesu_auth_upstream_responses_total counter
 pesu_auth_upstream_responses_total{operation="login",status="200"} 611
-# HELP pesu_auth_upstream_errors_total Requests to PESU Academy that got no answer, by operation and why.
+# HELP pesu_auth_upstream_errors_total Requests to PESU Academy that ended in an error, by operation and why.
 # TYPE pesu_auth_upstream_errors_total counter
 pesu_auth_upstream_errors_total{operation="login",reason="response_timeout"} 2
 # HELP pesu_auth_upstream_latency_seconds Seconds spent waiting on PESU Academy, by operation.

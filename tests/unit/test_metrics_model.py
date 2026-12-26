@@ -1,4 +1,5 @@
 import pytest
+from pydantic import TypeAdapter
 
 from app.metrics.collector import (
     AUTHENTICATION_LATENCY,
@@ -14,6 +15,7 @@ from app.metrics.collector import (
     MetricsCollector,
 )
 from app.models import MetricsModel
+from app.models.metrics import LatencyModel, UpstreamOperationModel
 
 
 @pytest.fixture
@@ -81,6 +83,16 @@ def test_login_latency_is_split_by_profile(collector):
     assert latency["false"].count == 1
     assert latency["true"].count == 2
     assert latency["true"].average_seconds == pytest.approx(0.8)
+
+
+@pytest.mark.parametrize("model", [MetricsModel, LatencyModel, UpstreamOperationModel])
+def test_every_field_s_example_is_complete(model):
+    """An example that holds a whole latency or operation needs every field of it, or it documents an old shape."""
+    for name, field in model.model_fields.items():
+        if field.json_schema_extra:
+            example = field.json_schema_extra["example"]
+            adapter = TypeAdapter(field.annotation)
+            assert adapter.dump_python(adapter.validate_python(example), by_alias=True) == example, name
 
 
 def test_authentication_total_is_the_sum_of_both_splits(collector):

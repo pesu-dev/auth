@@ -91,7 +91,7 @@ in `ErrorCode` in `app/exceptions/base.py`. The specifics, such as the username 
   others get a `503` while it runs: its success closes the circuit, its failure opens it for another 30 seconds. The
   trial is the only probe; nothing calls PESU Academy in the background. A failed call is a timeout, a connection
   failure or a `5xx`. A `401`, any other response, and a cancelled call are not. `upstream_circuit_state{operation}`
-  reports each state.
+  reports each state, and `upstream_circuit_opened_total{operation}` counts how often each opened.
   - While the login's circuit is open, every login gets an `UpstreamUnavailableError`.
   - While the profile call's circuit is open, a login that asks for the profile gets a `ProfileUnavailableError`
     before its login is made: the request would fail without the profile anyway, so the login would be a wasted call

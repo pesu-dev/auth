@@ -20,8 +20,8 @@ METRIC_PREFIX = "pesu_auth_"
 
 # Upper bounds, in seconds, of the buckets every histogram counts into. Closest together from 0.2 to 1 s, where
 # logins fall in production (about 0.5 s, and 0.3 s more for the profile). A call that runs into the 10 s
-# upstream timeout measures a little over 10, so timeouts have the bucket from 10 to 20 to themselves. Changing a
-# bound makes the buckets incomparable with those saved or scraped before.
+# upstream timeout measures a little over 10, so timeouts show up in the bucket from 10 to 20, which few other calls
+# reach. Changing a bound makes the buckets incomparable with those saved or scraped before.
 LATENCY_BUCKETS = (0.005, 0.025, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.8, 1.0, 1.5, 2.5, 5.0, 10.0, 20.0)
 # The buckets' names, as Prometheus writes them in the `le` label. The last holds everything above the bounds.
 BUCKET_LABELS = (*(f"{bound:g}" for bound in LATENCY_BUCKETS), "+Inf")
@@ -163,7 +163,7 @@ UPSTREAM_RESPONSES = MetricFamily(
 )
 UPSTREAM_ERRORS = MetricFamily(
     f"{METRIC_PREFIX}upstream_errors_total",
-    "Requests to PESU Academy that got no answer, by operation and why.",
+    "Requests to PESU Academy that ended in an error, by operation and why.",
     "counter",
     ("operation", "reason"),
 )
@@ -181,7 +181,8 @@ UPSTREAM_CIRCUIT_STATE = MetricFamily(
     # Both breakers start closed, and a gauge that is missing until its first change reads as no data
     seeds=tuple((("operation", operation),) for operation in UPSTREAM_OPERATIONS),
 )
-# The state above is only what it is when someone looks, so an outage between two looks shows up here alone
+# The state above is only what it is when someone looks, so a circuit that opened and closed again between two looks
+# shows up only here
 UPSTREAM_CIRCUIT_OPENED = MetricFamily(
     f"{METRIC_PREFIX}upstream_circuit_opened_total",
     "Times each circuit breaker opened, failed trials included.",

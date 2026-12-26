@@ -70,7 +70,7 @@ _UNAVAILABLE_ERRORS: dict[UpstreamOperation, type[UpstreamUnavailableError]] = {
     "profile_fetch": ProfileUnavailableError,
 }
 
-# Why a call to PESU Academy got no answer: the values of upstream_errors_total's reason label
+# Why a call to PESU Academy failed: the values of upstream_errors_total's reason label
 UpstreamErrorReason = Literal["connect_timeout", "response_timeout", "connection_failed", "connection_lost", "other"]
 
 # Strong references to in-flight client closes. A close that outlives the coroutine which asked
@@ -80,14 +80,15 @@ _CLOSE_TASKS: set[asyncio.Task[None]] = set()
 
 
 def _error_reason(error: httpx2.HTTPError) -> UpstreamErrorReason:
-    """Name why a call to PESU Academy got no answer.
+    """Name why a call to PESU Academy failed.
 
     Args:
         error (httpx2.HTTPError): What the HTTP client raised.
 
     Returns:
         UpstreamErrorReason: A timeout while connecting, or while waiting for the answer; a connection that was
-            refused or could not be set up (DNS and TLS included), or was dropped before the answer; or anything else.
+            refused or could not be set up (DNS and TLS included), or was dropped before the whole answer arrived; or
+            anything else, such as an answer that could not be decoded.
     """
     match error:
         case httpx2.ConnectTimeout():
@@ -96,7 +97,8 @@ def _error_reason(error: httpx2.HTTPError) -> UpstreamErrorReason:
             return "response_timeout"
         case httpx2.ConnectError():
             return "connection_failed"
-        # A server that closes the connection without answering is a protocol error to httpx2, not a network one
+        # A server that closes the connection without answering is a protocol error to httpx2, not a network one. An
+        # answer that is not HTTP raises the same class
         case httpx2.NetworkError() | httpx2.RemoteProtocolError():
             return "connection_lost"
         case _:

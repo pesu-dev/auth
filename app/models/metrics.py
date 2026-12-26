@@ -271,8 +271,9 @@ class UpstreamOperationModel(BaseModel):
         ...,
         title="Failed Calls by Reason",
         description=(
-            "Failed calls keyed by why there was no answer: connect_timeout, response_timeout, connection_failed "
-            "(refused, or DNS or TLS failed), connection_lost (dropped before the answer) or other."
+            "Failed calls keyed by why: connect_timeout, response_timeout, connection_failed (refused, or DNS or TLS "
+            "failed), connection_lost (dropped before the whole answer arrived, or the answer was not HTTP) or other "
+            "(an answer that could not be decoded, or a fault of this API's own)."
         ),
         json_schema_extra={"example": {"response_timeout": 3, "connection_failed": 1}},
     )
@@ -350,7 +351,15 @@ class MetricsModel(BaseModel):
             "example": {
                 "POST /authenticate": {
                     "requests": 774,
-                    "latency": {"sumSeconds": 741.2118, "count": 774, "averageSeconds": 0.9576},
+                    "latency": {
+                        "sumSeconds": 741.2118,
+                        "count": 774,
+                        "averageSeconds": 0.9576,
+                        "p50Seconds": 0.8791,
+                        "p95Seconds": 1.84,
+                        "p99Seconds": 2.85,
+                        "buckets": {"0.8": 300, "1": 520, "1.5": 720, "2.5": 765, "5": 774, "+Inf": 774},
+                    },
                 }
             }
         },
@@ -439,7 +448,17 @@ class MetricsModel(BaseModel):
                 "login": {
                     "success": 774,
                     "error": 2,
-                    "latency": {"sumSeconds": 620.4, "count": 776, "averageSeconds": 0.7995},
+                    "cancelled": 0,
+                    "errorsByReason": {"response_timeout": 2},
+                    "latency": {
+                        "sumSeconds": 620.4,
+                        "count": 776,
+                        "averageSeconds": 0.7995,
+                        "p50Seconds": 0.7343,
+                        "p95Seconds": 1.4589,
+                        "p99Seconds": 2.4296,
+                        "buckets": {"0.6": 200, "0.8": 480, "1": 650, "1.5": 745, "2.5": 770, "20": 776, "+Inf": 776},
+                    },
                     "responsesByStatus": {"200": 774},
                 }
             }

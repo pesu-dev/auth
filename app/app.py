@@ -473,8 +473,8 @@ async def authenticate(payload: RequestModel, request: Request) -> JSONResponse:
         metrics.increment(AUTHENTICATION_RESULTS, result="failure")
         raise
     metrics.increment(AUTHENTICATION_RESULTS, result="success")
-    # Successes only: the instant 401s and 429s, and the 502s that waited out a timeout, are in route_latency_seconds
-    # already, and here they would hide how long signing in takes
+    # Successes only: an instant 429, or a 502 that waited out a timeout, says nothing about how long signing in
+    # takes, and every one of them is in route_latency_seconds already
     metrics.observe(AUTHENTICATION_LATENCY, time.perf_counter() - started, profile=str(profile).lower())
 
     # Validate the response

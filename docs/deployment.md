@@ -70,5 +70,7 @@ newest release.
   `upstream_circuit_state{operation="profile_fetch"}` reads `2`, only checks that ask for the profile get a `503`, and
   `errors_total` counts `ProfileUnavailableError`; see [architecture.md](architecture.md#calls-to-pesu-academy). Clients
   turned away by the rate limits show up as `RateLimitError` in `errors_total`, and `rate_limited_total` says which limit.
-- To tell whether PESU Academy failed since the last look, even if it is fine now, read `upstream_circuit_opened_total`
-  and `upstream_errors_total`. Both start again at zero with every restart; `build_info` says which release is running.
+- To tell whether PESU Academy failed since the last look, even if it is fine now, read `upstream_errors_total` (calls
+  that got no answer), the `5xx` statuses in `upstream_responses_total`, and `upstream_circuit_opened_total` (5 failures
+  in a row, of either kind). All of them start again at zero with every restart; `build_info` says which release is
+  running.
