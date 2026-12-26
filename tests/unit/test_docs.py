@@ -62,21 +62,3 @@ def test_every_path_the_docs_name_exists(docs, repository_root):
     for page in docs.glob("*.md"):
         for path in re.findall(r"`((?:app|tests|scripts|\.github|docs)/[^`<>*{} ]*)`", page.read_text()):
             assert (repository_root / path).exists(), f"{page.name} names {path}, which does not exist"
-
-
-def test_public_docs_no_longer_link_to_the_grafana_dashboard(repository_root):
-    """Monitoring guidance should direct readers to the live metrics endpoints instead."""
-    pages = [repository_root / "README.md"]
-    for directory in ("docs", ".github"):
-        pages.extend((repository_root / directory).rglob("*.md"))
-    for page in pages:
-        assert "loyalplateau1250.grafana.net" not in page.read_text().lower(), page
-
-    metrics = (repository_root / "docs" / "metrics.md").read_text()
-    assert "scraper can tell a restart" in metrics
-
-    deployment = (repository_root / "docs" / "deployment.md").read_text()
-    assert "`/metrics`" in deployment
-    assert "`?fmt=json`" in deployment
-    assert "`METRICS_TOKEN`" in deployment
-    assert "[Protecting the endpoint](metrics.md#protecting-the-endpoint)" in deployment

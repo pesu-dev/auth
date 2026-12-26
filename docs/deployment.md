@@ -61,8 +61,8 @@ newest release.
 ## Monitoring
 
 - The status pages above check both environments' docs, health and authentication regularly.
-- Read metrics directly from `/metrics` on each environment; add `?fmt=json` to read them by hand. In production,
-  `/metrics` requires the `METRICS_TOKEN` described in [Protecting the endpoint](metrics.md#protecting-the-endpoint).
+- Read metrics directly from `/metrics` on each environment; add `?fmt=json` to read them by hand. Both environments
+  require the `METRICS_TOKEN` described in [Protecting the endpoint](metrics.md#protecting-the-endpoint).
   The counters reset when a service restarts, which on Render is often.
 - A `503` from the authentication checks means calls to PESU Academy are paused because it has been failing
   (`upstream_circuit_state{operation="login"}` reads `2`, and `errors_total` counts `UpstreamUnavailableError`), or that
